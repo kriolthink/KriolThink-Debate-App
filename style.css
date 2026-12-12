@@ -11,6 +11,13 @@
   --kt-blue-soft: light-dark(#e8f4fc, #0c2a42);
   --kt-navy: light-dark(#27498c, #93c5fd);
 
+  /* Réplica: Azul-Marinho fiel ao logótipo Kriol Think */
+  --kt-replica: light-dark(#27498c, #a5b4fc);
+  --kt-replica-hover: light-dark(#1d386e, #c7d2fe);
+  --kt-replica-bg: light-dark(#eef2ff, #1b2244);
+  --kt-replica-border: light-dark(#27498c, #818cf8);
+
+  /* Avisos de tempo e estado pausado */
   --kt-amber: light-dark(#b45309, #fbbf24);
   --kt-amber-bg: light-dark(#fef3c7, #332208);
   --kt-amber-border: light-dark(#f59e0b, #b45309);
@@ -324,6 +331,14 @@ body {
   background: var(--kt-blue-hover);
 }
 
+.btn-replica {
+  background: var(--kt-replica);
+  color: light-dark(#ffffff, #0f172a);
+}
+.btn-replica:hover:not(:disabled) {
+  background: var(--kt-replica-hover);
+}
+
 .btn-amber {
   background: var(--kt-amber);
   color: light-dark(#ffffff, #0f172a);
@@ -400,8 +415,8 @@ body {
 }
 
 .badge-replica {
-  background: var(--kt-amber-bg);
-  color: var(--kt-amber);
+  background: var(--kt-replica-bg);
+  color: var(--kt-replica);
 }
 
 .badge-neutral {
@@ -653,8 +668,8 @@ input[type="number"]:focus {
 }
 
 .type-option input[value="replica"]:checked + .type-card {
-  border-color: var(--kt-amber-border);
-  background: var(--kt-amber-bg);
+  border-color: var(--kt-replica-border);
+  background: var(--kt-replica-bg);
 }
 
 .banner-closed {
@@ -841,7 +856,7 @@ input[type="number"]:focus {
 }
 
 .fila-col.fila-replica {
-  border-top-color: var(--kt-amber-border);
+  border-top-color: var(--kt-replica-border);
 }
 
 .fila-header {
@@ -1557,8 +1572,8 @@ body.page-projection.controls-hidden .proj-controls {
 }
 
 .proj-queue-item.is-first-replica {
-  border-color: color-mix(in srgb, var(--kt-amber-border) 55%, transparent);
-  background: var(--kt-amber-bg);
+  border-color: color-mix(in srgb, var(--kt-replica-border) 60%, transparent);
+  background: var(--kt-replica-bg);
 }
 
 .proj-queue-ref {

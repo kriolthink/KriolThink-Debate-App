@@ -512,7 +512,7 @@ function initParticipantPage() {
       refInput.setAttribute('aria-invalid', 'false');
     }
     submitBtn.textContent = isReplica ? 'Pedir Réplica' : 'Pedir Intervenção';
-    submitBtn.className = isReplica ? 'btn btn-amber btn-lg' : 'btn btn-primary btn-lg';
+    submitBtn.className = isReplica ? 'btn btn-replica btn-lg' : 'btn btn-primary btn-lg';
   };
 
   radios.forEach(r => r.addEventListener('change', syncTipoUI));
@@ -1145,7 +1145,7 @@ function renderModeratorDashboard() {
             <p class="stage-meta" style="margin-top:0.35rem;">Selecione um pedido abaixo ou chame diretamente o próximo da fila.</p>
           </div>
           <div class="toolbar-group">
-            <button type="button" id="btn-call-next-rep" class="btn btn-amber btn-sm" ${nextRep ? '' : 'disabled'}>
+            <button type="button" id="btn-call-next-rep" class="btn btn-replica btn-sm" ${nextRep ? '' : 'disabled'}>
               ${ICONS.reply} Próxima Réplica${nextRep ? `: ${escapeHtml(nextRep.nome)}` : ''}
             </button>
             <button type="button" id="btn-call-next-int" class="btn btn-primary btn-sm" ${nextInt ? '' : 'disabled'}>
@@ -1194,7 +1194,7 @@ function renderModeratorDashboard() {
                     </div>
                   </div>
                   <div class="pedido-actions">
-                    <button type="button" class="btn ${isReplica ? 'btn-amber' : 'btn-primary'} btn-sm" data-activate-id="${escapeHtml(p.id)}">
+                    <button type="button" class="btn ${isReplica ? 'btn-replica' : 'btn-primary'} btn-sm" data-activate-id="${escapeHtml(p.id)}">
                       Dar Palavra
                     </button>
                     <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-id="${escapeHtml(p.id)}" data-delete-name="${escapeHtml(p.nome)}" title="Remover sem ativar" aria-label="Remover ${escapeHtml(p.nome)}">

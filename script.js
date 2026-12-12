@@ -7,6 +7,182 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbwSLy6GarpYk47D38XPr1n6
 // shortcut: fallback password only for legacy Apps Script deployments before Code.gs update; remove once Code.gs is deployed
 const LEGACY_FALLBACK_PASSWORD = 'kt2025';
 const POLL_INTERVAL_MS = 5000;
+const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/11.0.2';
+
+const fb = {
+  ready: false,
+  initPromise: null,
+  db: null,
+  auth: null,
+  currentUser: null,
+  subscribed: false,
+  api: null
+};
+
+const localSyncChannel = typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('kriolthink_debate_sync')
+  : null;
+
+function isFirebaseEnabled() {
+  const cfg = window.KRIOLTHINK_FIREBASE;
+  return Boolean(
+    cfg &&
+    cfg.enabled === true &&
+    cfg.config &&
+    cfg.config.databaseURL &&
+    !String(cfg.config.databaseURL).includes('COLAR_AQUI')
+  );
+}
+
+async function ensureFirebase() {
+  if (!isFirebaseEnabled()) return null;
+  if (fb.ready) return fb;
+  if (fb.initPromise) return fb.initPromise;
+
+  fb.initPromise = (async () => {
+    const [appMod, dbMod, authMod] = await Promise.all([
+      import(`${FIREBASE_SDK_BASE}/firebase-app.js`),
+      import(`${FIREBASE_SDK_BASE}/firebase-database.js`),
+      import(`${FIREBASE_SDK_BASE}/firebase-auth.js`)
+    ]);
+
+    const app = appMod.initializeApp(window.KRIOLTHINK_FIREBASE.config);
+    fb.db = dbMod.getDatabase(app);
+    fb.auth = authMod.getAuth(app);
+    fb.api = { ...dbMod, ...authMod };
+    fb.ready = true;
+
+    // Offset exato de relógio do servidor para cronómetros sincronizados ao milissegundo
+    dbMod.onValue(dbMod.ref(fb.db, '.info/serverTimeOffset'), snap => {
+      appState.serverOffsetMs = Number(snap.val()) || 0;
+    });
+
+    // Indicador de ligação em tempo real
+    dbMod.onValue(dbMod.ref(fb.db, '.info/connected'), snap => {
+      if (snap.val() === true) {
+        setLiveStatus('ok', 'Em direto');
+      } else if (appState.hasLoadedOnce) {
+        setLiveStatus('syncing', 'A reconectar…');
+      }
+    });
+
+    return fb;
+  })();
+
+  return fb.initPromise;
+}
+
+async function subscribeFirebaseDebate() {
+  const ctx = await ensureFirebase();
+  if (!ctx || fb.subscribed) return;
+  fb.subscribed = true;
+  setLiveStatus('syncing', 'A ligar…');
+
+  const { ref, onValue } = ctx.api;
+  onValue(ref(ctx.db, 'debate'), snap => {
+    const val = snap.val() || {};
+    const pedidosObj = val.pedidos || {};
+    const histObj = val.historico || {};
+    applyServerPayload({
+      ok: true,
+      pedidos: Object.values(pedidosObj),
+      ativo: val.ativo || null,
+      inscricoesAbertas: val.inscricoesAbertas !== false,
+      historico: Object.values(histObj),
+      serverTime: Date.now() + appState.serverOffsetMs
+    }, { broadcast: false });
+    setLiveStatus('ok', 'Em direto');
+  }, err => {
+    setLiveStatus('error', 'Sem ligação');
+    showToast(`Erro Firebase: ${err.message}`, 'error');
+  });
+}
+
+async function firebaseSendAction(params) {
+  const ctx = await ensureFirebase();
+  if (!ctx) throw new Error('Firebase não inicializado.');
+  const { ref, set, update, remove } = ctx.api;
+  const nowServer = Date.now() + appState.serverOffsetMs;
+  const action = params.action;
+
+  if (action === 'addPedido') {
+    const id = String(params.id || nowServer);
+    await set(ref(ctx.db, `debate/pedidos/${id}`), {
+      id,
+      nome: String(params.nome || '').trim().slice(0, 80),
+      tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
+      referencia: params.tipo === 'replica' ? String(params.referencia || '').trim().slice(0, 100) : '',
+      timestamp: nowServer,
+      hora: new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
+    });
+    return true;
+  }
+
+  if (action === 'deletePedido') {
+    await remove(ref(ctx.db, `debate/pedidos/${params.id}`));
+    return true;
+  }
+
+  if (action === 'ativarPedido') {
+    const id = String(params.id || nowServer);
+    const duracaoSegundos = Math.max(15, Math.min(3600, Number(params.duracaoSegundos) || 180));
+    const hora = new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+    const entry = {
+      id,
+      nome: String(params.nome || '').trim(),
+      tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
+      referencia: String(params.referencia || '').trim()
+    };
+    await update(ref(ctx.db, 'debate'), {
+      [`pedidos/${id}`]: null,
+      ativo: {
+        ...entry,
+        inicioFala: nowServer,
+        duracaoSegundos,
+        restanteSegundos: duracaoSegundos,
+        pausado: false
+      },
+      [`historico/${id}_${nowServer}`]: {
+        ...entry,
+        timestamp: nowServer,
+        hora
+      }
+    });
+    return true;
+  }
+
+  if (action === 'atualizarTimer') {
+    await update(ref(ctx.db, 'debate/ativo'), {
+      pausado: String(params.pausado) === 'true',
+      restanteSegundos: Math.max(0, Number(params.restanteSegundos) || 0),
+      duracaoSegundos: Math.max(15, Number(params.duracaoSegundos) || 60),
+      inicioFala: nowServer
+    });
+    return true;
+  }
+
+  if (action === 'encerrarFala') {
+    await set(ref(ctx.db, 'debate/ativo'), null);
+    return true;
+  }
+
+  if (action === 'limparFila') {
+    await set(ref(ctx.db, 'debate/pedidos'), null);
+    return true;
+  }
+
+  if (action === 'toggleInscricoes') {
+    await set(ref(ctx.db, 'debate/inscricoesAbertas'), String(params.abertas) === 'true');
+    return true;
+  }
+
+  if (action === 'limparHistorico') {
+    await set(ref(ctx.db, 'debate/historico'), null);
+    return true;
+  }
+
+  throw new Error(`Ação desconhecida: ${action}`);
+}
 
 const appState = {
   pedidos: [],
@@ -317,7 +493,7 @@ function jsonpRequest(params) {
   });
 }
 
-function applyServerPayload(data) {
+function applyServerPayload(data, { broadcast = true } = {}) {
   if (!data) return;
 
   // Retrocompatibilidade: Apps Script antigo devolve um Array simples
@@ -334,10 +510,23 @@ function applyServerPayload(data) {
       appState.ativo = data.ativo || null;
       appState.inscricoesAbertas = data.inscricoesAbertas !== false;
       appState.historico = Array.isArray(data.historico) ? data.historico : [];
-      if (data.serverTime) {
+      if (data.serverTime && !isFirebaseEnabled()) {
         appState.serverOffsetMs = Number(data.serverTime) - Date.now();
       }
     }
+  }
+
+  // Sincronização instantânea entre abas no mesmo dispositivo (ex: Moderador <-> Projeção)
+  if (broadcast && localSyncChannel && !isFirebaseEnabled() && !Array.isArray(data)) {
+    try {
+      localSyncChannel.postMessage({
+        pedidos: appState.pedidos,
+        ativo: appState.ativo,
+        inscricoesAbertas: appState.inscricoesAbertas,
+        historico: appState.historico,
+        serverTime: Date.now() + appState.serverOffsetMs
+      });
+    } catch (_) {}
   }
 
   // Detetar novos pedidos para alerta sonoro do moderador
@@ -392,6 +581,10 @@ function normalizePedido(p) {
 }
 
 async function fetchState(showSyncing = false) {
+  if (isFirebaseEnabled()) {
+    await subscribeFirebaseDebate();
+    return;
+  }
   if (appState.isFetching) return;
   appState.isFetching = true;
   if (showSyncing) setLiveStatus('syncing', 'A atualizar…');
@@ -409,6 +602,17 @@ async function fetchState(showSyncing = false) {
 }
 
 async function sendAction(params, { successMsg } = {}) {
+  if (isFirebaseEnabled()) {
+    try {
+      await firebaseSendAction(params);
+      if (successMsg) showToast(successMsg, 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message || 'Erro ao guardar no Firebase.', 'error');
+      return false;
+    }
+  }
+
   setLiveStatus('syncing', 'A guardar…');
   try {
     const data = await apiRequest(params);
@@ -431,12 +635,20 @@ async function sendAction(params, { successMsg } = {}) {
 }
 
 function startPollingAndTicks(pollMs = POLL_INTERVAL_MS, tickMs = 1000) {
-  if (!appState.pollTimer) {
+  if (!isFirebaseEnabled() && !appState.pollTimer) {
     appState.pollTimer = setInterval(() => fetchState(false), pollMs);
   }
   if (!appState.tickTimer) {
     appState.tickTimer = setInterval(updateLiveTimers, tickMs);
   }
+}
+
+if (localSyncChannel) {
+  localSyncChannel.addEventListener('message', e => {
+    if (!isFirebaseEnabled() && e.data) {
+      applyServerPayload(e.data, { broadcast: false });
+    }
+  });
 }
 
 // ============================================================================
@@ -452,6 +664,7 @@ function isProjectionPage() {
 }
 
 function isModeratorLoggedIn() {
+  if (isFirebaseEnabled()) return Boolean(fb.currentUser);
   return sessionStorage.getItem('kt_mod_auth') === 'true';
 }
 
@@ -817,24 +1030,35 @@ function initModeratorPage() {
     loginBtn.textContent = 'A verificar…';
 
     try {
-      const res = await apiRequest({ action: 'verifyAuth', senha });
-      // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
-      const authorized = (typeof res?.ok === 'boolean')
-        ? res.ok
-        : (senha === LEGACY_FALLBACK_PASSWORD);
-
-      if (authorized) {
-        sessionStorage.setItem('kt_mod_auth', 'true');
-        sessionStorage.setItem('kt_mod_pass', senha);
+      if (isFirebaseEnabled()) {
+        const ctx = await ensureFirebase();
+        const email = window.KRIOLTHINK_FIREBASE.moderatorEmail || 'moderador@kriolthink.app';
+        await ctx.api.signInWithEmailAndPassword(ctx.auth, email, senha);
+        fb.currentUser = ctx.auth.currentUser;
         enterDashboard();
       } else {
-        erroEl.textContent = 'Senha incorreta. Tente novamente.';
+        const res = await apiRequest({ action: 'verifyAuth', senha });
+        // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
+        const authorized = (typeof res?.ok === 'boolean')
+          ? res.ok
+          : (senha === LEGACY_FALLBACK_PASSWORD);
+
+        if (authorized) {
+          sessionStorage.setItem('kt_mod_auth', 'true');
+          sessionStorage.setItem('kt_mod_pass', senha);
+          enterDashboard();
+        } else {
+          erroEl.textContent = 'Senha incorreta. Tente novamente.';
+          senhaInput.value = '';
+          senhaInput.focus();
+        }
+      }
+    } catch (err) {
+      if (isFirebaseEnabled()) {
+        erroEl.textContent = 'Senha incorreta ou utilizador moderador não configurado no Firebase.';
         senhaInput.value = '';
         senhaInput.focus();
-      }
-    } catch (_) {
-      // Fallback caso o servidor não reconheça verifyAuth ou rede instável
-      if (senha === LEGACY_FALLBACK_PASSWORD) {
+      } else if (senha === LEGACY_FALLBACK_PASSWORD) {
         sessionStorage.setItem('kt_mod_auth', 'true');
         sessionStorage.setItem('kt_mod_pass', senha);
         enterDashboard();
@@ -943,6 +1167,10 @@ function initModeratorPage() {
       danger: true
     });
     if (!ok) return;
+    if (isFirebaseEnabled() && fb.ready) {
+      await fb.api.signOut(fb.auth).catch(() => {});
+      fb.currentUser = null;
+    }
     sessionStorage.removeItem('kt_mod_auth');
     sessionStorage.removeItem('kt_mod_pass');
     window.location.reload();
@@ -960,7 +1188,19 @@ function initModeratorPage() {
     }
   });
 
-  if (isModeratorLoggedIn()) {
+  if (isFirebaseEnabled()) {
+    ensureFirebase().then(ctx => {
+      if (!ctx) return;
+      ctx.api.onAuthStateChanged(ctx.auth, user => {
+        fb.currentUser = user || null;
+        if (user) {
+          enterDashboard();
+        } else {
+          senhaInput.focus();
+        }
+      });
+    }).catch(() => senhaInput.focus());
+  } else if (isModeratorLoggedIn()) {
     enterDashboard();
   } else {
     senhaInput.focus();

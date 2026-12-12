@@ -1,0 +1,23 @@
+{
+  "rules": {
+    "debate": {
+      ".read": true,
+      "ativo": {
+        ".write": "auth != null"
+      },
+      "inscricoesAbertas": {
+        ".write": "auth != null"
+      },
+      "historico": {
+        ".write": "auth != null"
+      },
+      "pedidos": {
+        ".write": "auth != null",
+        "$pedidoId": {
+          ".write": "auth != null || (!data.exists() && newData.exists() && root.child('debate/inscricoesAbertas').val() !== false) || (data.exists() && !newData.exists())",
+          ".validate": "!newData.exists() || (newData.hasChildren(['id', 'nome', 'tipo', 'timestamp']) && newData.child('nome').isString() && newData.child('nome').val().length > 0 && newData.child('nome').val().length <= 80 && (newData.child('tipo').val() === 'intervencao' || newData.child('tipo').val() === 'replica') && (!newData.child('referencia').exists() || (newData.child('referencia').isString() && newData.child('referencia').val().length <= 100)))"
+        }
+      }
+    }
+  }
+}

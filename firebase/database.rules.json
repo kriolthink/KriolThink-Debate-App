@@ -2,6 +2,10 @@
   "rules": {
     "debate": {
       ".read": true,
+      "tema": {
+        ".write": "auth != null && auth.token.email_verified == true && (auth.token.email === 'kriolthink@gmail.com' || auth.token.email === 'edsonfcp@gmail.com')",
+        ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 120)"
+      },
       "ativo": {
         ".write": "auth != null && auth.token.email_verified == true && (auth.token.email === 'kriolthink@gmail.com' || auth.token.email === 'edsonfcp@gmail.com')"
       },

@@ -1,12 +1,7 @@
 // ============================================================================
-// Kriol Think — Gestão de Debates (Frontend Logic)
+// Kriol Think — Gestão de Debates (Firebase Realtime Database + Auth)
 // ============================================================================
 
-const API_URL = 'https://script.google.com/macros/s/AKfycbwSLy6GarpYk47D38XPr1n6x5XZV1WUHWpWNFKbR06sb1s-PxaAAVht98Mmo-ISzXHg_Q/exec';
-
-// shortcut: fallback password only for legacy Apps Script deployments before Code.gs update; remove once Code.gs is deployed
-const LEGACY_FALLBACK_PASSWORD = 'kt2025';
-const POLL_INTERVAL_MS = 5000;
 const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/11.0.2';
 
 const fb = {
@@ -19,191 +14,24 @@ const fb = {
   api: null
 };
 
-const localSyncChannel = typeof BroadcastChannel !== 'undefined'
-  ? new BroadcastChannel('kriolthink_debate_sync')
-  : null;
-
-function isFirebaseEnabled() {
-  const cfg = window.KRIOLTHINK_FIREBASE;
-  return Boolean(
-    cfg &&
-    cfg.enabled === true &&
-    cfg.config &&
-    cfg.config.databaseURL &&
-    !String(cfg.config.databaseURL).includes('COLAR_AQUI')
-  );
-}
-
-async function ensureFirebase() {
-  if (!isFirebaseEnabled()) return null;
-  if (fb.ready) return fb;
-  if (fb.initPromise) return fb.initPromise;
-
-  fb.initPromise = (async () => {
-    const [appMod, dbMod, authMod] = await Promise.all([
-      import(`${FIREBASE_SDK_BASE}/firebase-app.js`),
-      import(`${FIREBASE_SDK_BASE}/firebase-database.js`),
-      import(`${FIREBASE_SDK_BASE}/firebase-auth.js`)
-    ]);
-
-    const app = appMod.initializeApp(window.KRIOLTHINK_FIREBASE.config);
-    fb.db = dbMod.getDatabase(app);
-    fb.auth = authMod.getAuth(app);
-    fb.api = { ...dbMod, ...authMod };
-    fb.ready = true;
-
-    // Offset exato de relógio do servidor para cronómetros sincronizados ao milissegundo
-    dbMod.onValue(dbMod.ref(fb.db, '.info/serverTimeOffset'), snap => {
-      appState.serverOffsetMs = Number(snap.val()) || 0;
-    });
-
-    // Indicador de ligação em tempo real
-    dbMod.onValue(dbMod.ref(fb.db, '.info/connected'), snap => {
-      if (snap.val() === true) {
-        setLiveStatus('ok', 'Em direto');
-      } else if (appState.hasLoadedOnce) {
-        setLiveStatus('syncing', 'A reconectar…');
-      }
-    });
-
-    return fb;
-  })();
-
-  return fb.initPromise;
-}
-
-async function subscribeFirebaseDebate() {
-  const ctx = await ensureFirebase();
-  if (!ctx || fb.subscribed) return;
-  fb.subscribed = true;
-  setLiveStatus('syncing', 'A ligar…');
-
-  const { ref, onValue } = ctx.api;
-  onValue(ref(ctx.db, 'debate'), snap => {
-    const val = snap.val() || {};
-    const pedidosObj = val.pedidos || {};
-    const histObj = val.historico || {};
-    applyServerPayload({
-      ok: true,
-      pedidos: Object.values(pedidosObj),
-      ativo: val.ativo || null,
-      inscricoesAbertas: val.inscricoesAbertas !== false,
-      historico: Object.values(histObj),
-      serverTime: Date.now() + appState.serverOffsetMs
-    }, { broadcast: false });
-    setLiveStatus('ok', 'Em direto');
-  }, err => {
-    setLiveStatus('error', 'Sem ligação');
-    showToast(`Erro Firebase: ${err.message}`, 'error');
-  });
-}
-
-async function firebaseSendAction(params) {
-  const ctx = await ensureFirebase();
-  if (!ctx) throw new Error('Firebase não inicializado.');
-  const { ref, set, update, remove } = ctx.api;
-  const nowServer = Date.now() + appState.serverOffsetMs;
-  const action = params.action;
-
-  if (action === 'addPedido') {
-    const id = String(params.id || nowServer);
-    await set(ref(ctx.db, `debate/pedidos/${id}`), {
-      id,
-      nome: String(params.nome || '').trim().slice(0, 80),
-      tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
-      referencia: params.tipo === 'replica' ? String(params.referencia || '').trim().slice(0, 100) : '',
-      timestamp: nowServer,
-      hora: new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
-    });
-    return true;
-  }
-
-  if (action === 'deletePedido') {
-    await remove(ref(ctx.db, `debate/pedidos/${params.id}`));
-    return true;
-  }
-
-  if (action === 'ativarPedido') {
-    const id = String(params.id || nowServer);
-    const duracaoSegundos = Math.max(15, Math.min(3600, Number(params.duracaoSegundos) || 180));
-    const hora = new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-    const entry = {
-      id,
-      nome: String(params.nome || '').trim(),
-      tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
-      referencia: String(params.referencia || '').trim()
-    };
-    await update(ref(ctx.db, 'debate'), {
-      [`pedidos/${id}`]: null,
-      ativo: {
-        ...entry,
-        inicioFala: nowServer,
-        duracaoSegundos,
-        restanteSegundos: duracaoSegundos,
-        pausado: false
-      },
-      [`historico/${id}_${nowServer}`]: {
-        ...entry,
-        timestamp: nowServer,
-        hora
-      }
-    });
-    return true;
-  }
-
-  if (action === 'atualizarTimer') {
-    await update(ref(ctx.db, 'debate/ativo'), {
-      pausado: String(params.pausado) === 'true',
-      restanteSegundos: Math.max(0, Number(params.restanteSegundos) || 0),
-      duracaoSegundos: Math.max(15, Number(params.duracaoSegundos) || 60),
-      inicioFala: nowServer
-    });
-    return true;
-  }
-
-  if (action === 'encerrarFala') {
-    await set(ref(ctx.db, 'debate/ativo'), null);
-    return true;
-  }
-
-  if (action === 'limparFila') {
-    await set(ref(ctx.db, 'debate/pedidos'), null);
-    return true;
-  }
-
-  if (action === 'toggleInscricoes') {
-    await set(ref(ctx.db, 'debate/inscricoesAbertas'), String(params.abertas) === 'true');
-    return true;
-  }
-
-  if (action === 'limparHistorico') {
-    await set(ref(ctx.db, 'debate/historico'), null);
-    return true;
-  }
-
-  throw new Error(`Ação desconhecida: ${action}`);
-}
-
 const appState = {
   pedidos: [],
   ativo: null,
   inscricoesAbertas: true,
   historico: [],
+  tema: '',
   serverOffsetMs: 0,
-  isLegacyBackend: false,
-  isFetching: false,
   hasLoadedOnce: false,
   knownPedidoIds: new Set(),
   overtimeBeepedForId: null,
   projUrgentBeepedForId: null,
+  lastAlertedMyTurnId: null,
+  lastAlertedMyNextId: null,
   soundEnabled: true,
   projSoundEnabled: false,
   lastRenderSignature: '',
-  pollTimer: null,
   tickTimer: null
 };
-
-let jsonpSeq = 0;
 
 // Ícones SVG minimalistas (traço uniforme 2px, herdam currentColor)
 const ICONS = {
@@ -220,7 +48,7 @@ const ICONS = {
 };
 
 // ============================================================================
-// UTILITÁRIOS (SEGURANÇA, TEMPO, SOM, TOASTS, DIÁLOGOS, TEMA)
+// UTILITÁRIOS (SEGURANÇA, TEMPO, SOM, VIBRAÇÃO, TOASTS, DIÁLOGOS, TEMA)
 // ============================================================================
 
 function escapeHtml(str) {
@@ -244,6 +72,15 @@ function formatMMSS(totalSeconds) {
   return `${neg ? '-' : ''}${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function formatHoraPedido(timestamp, rawHora) {
+  if (timestamp && Number.isFinite(timestamp) && timestamp > 0) {
+    return new Date(timestamp).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  }
+  const s = String(rawHora || '');
+  const match = s.match(/\b(\d{2}:\d{2})(?::\d{2})?\b/);
+  return match ? match[1] : s;
+}
+
 function getRemainingSeconds(ativo) {
   if (!ativo) return 0;
   const base = Number(ativo.restanteSegundos ?? ativo.duracaoSegundos ?? 180);
@@ -251,6 +88,12 @@ function getRemainingSeconds(ativo) {
   const nowServer = Date.now() + appState.serverOffsetMs;
   const elapsedSec = Math.floor((nowServer - Number(ativo.inicioFala || nowServer)) / 1000);
   return base - Math.max(0, elapsedSec);
+}
+
+function triggerVibrate(pattern) {
+  try {
+    if (typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
+  } catch (_) {}
 }
 
 function playTone(type) {
@@ -282,9 +125,7 @@ function playTone(type) {
       beep(440, now + 0.22, 0.28, 0.1);
     }
     setTimeout(() => ctx.close().catch(() => {}), 800);
-  } catch (_) {
-    // Ignora bloqueio de autoplay se o utilizador ainda não interagiu
-  }
+  } catch (_) {}
 }
 
 function announceSR(message) {
@@ -387,7 +228,7 @@ function confirmAction({ title, message, confirmLabel = 'Confirmar', danger = tr
   });
 }
 
-// --- Alternância de Tema Claro / Escuro (Modern Web Guidance) ---
+// --- Alternância de Tema Claro / Escuro ---
 function initThemeToggle() {
   const meta = document.querySelector('meta[name="color-scheme"]');
   const btn = document.getElementById('theme-toggle');
@@ -427,145 +268,70 @@ function initThemeToggle() {
 }
 
 // ============================================================================
-// COMUNICAÇÃO JSONP ROBUSTA COM GOOGLE APPS SCRIPT
+// FIREBASE REALTIME DATABASE & AUTH
 // ============================================================================
 
-function apiRequest(params) {
-  const query = new URLSearchParams(params);
-  const url = `${API_URL}?${query.toString()}`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000);
+async function ensureFirebase() {
+  if (fb.ready) return fb;
+  if (fb.initPromise) return fb.initPromise;
 
-  // credentials: 'omit' evita redirecionamento multi-conta Google (/macros/u/N/) e bloqueio ORB
-  return fetch(url, {
-    method: 'GET',
-    credentials: 'omit',
-    redirect: 'follow',
-    signal: controller.signal
-  })
-    .then(res => {
-      clearTimeout(timeoutId);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return res.json();
-    })
-    .catch(() => {
-      clearTimeout(timeoutId);
-      return jsonpRequest(params);
+  const cfg = window.KRIOLTHINK_FIREBASE?.config;
+  if (!cfg || !cfg.databaseURL) {
+    throw new Error('Configuração Firebase em falta em firebase-config.js.');
+  }
+
+  fb.initPromise = (async () => {
+    const [appMod, dbMod, authMod] = await Promise.all([
+      import(`${FIREBASE_SDK_BASE}/firebase-app.js`),
+      import(`${FIREBASE_SDK_BASE}/firebase-database.js`),
+      import(`${FIREBASE_SDK_BASE}/firebase-auth.js`)
+    ]);
+
+    const app = appMod.initializeApp(cfg);
+    fb.db = dbMod.getDatabase(app);
+    fb.auth = authMod.getAuth(app);
+    fb.api = { ...dbMod, ...authMod };
+    fb.ready = true;
+
+    dbMod.onValue(dbMod.ref(fb.db, '.info/serverTimeOffset'), snap => {
+      appState.serverOffsetMs = Number(snap.val()) || 0;
     });
-}
 
-function jsonpRequest(params) {
-  return new Promise((resolve, reject) => {
-    const cbName = `__ktCb_${Date.now()}_${++jsonpSeq}`;
-    const query = new URLSearchParams({ ...params, callback: cbName });
-    const script = document.createElement('script');
-    let settled = false;
-
-    const cleanup = () => {
-      clearTimeout(timeoutId);
-      script.remove();
-      try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
-    };
-
-    const timeoutId = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error('Tempo limite excedido ao comunicar com o servidor.'));
-    }, 12000);
-
-    window[cbName] = data => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(data);
-    };
-
-    script.onerror = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(new Error('Falha de ligação ao servidor. Verifique a internet.'));
-    };
-
-    script.src = `${API_URL}?${query.toString()}`;
-    document.body.appendChild(script);
-  });
-}
-
-function applyServerPayload(data, { broadcast = true } = {}) {
-  if (!data) return;
-
-  // Retrocompatibilidade: Apps Script antigo devolve um Array simples
-  if (Array.isArray(data)) {
-    appState.isLegacyBackend = true;
-    appState.pedidos = data.map(normalizePedido);
-  } else if (typeof data === 'object') {
-    if (data.status && String(data.status).startsWith('Erro')) {
-      throw new Error(data.status.replace(/^Erro:\s*/i, ''));
-    }
-    if (Array.isArray(data.pedidos)) {
-      appState.isLegacyBackend = false;
-      appState.pedidos = data.pedidos.map(normalizePedido);
-      appState.ativo = data.ativo || null;
-      appState.inscricoesAbertas = data.inscricoesAbertas !== false;
-      appState.historico = Array.isArray(data.historico) ? data.historico : [];
-      if (data.serverTime && !isFirebaseEnabled()) {
-        appState.serverOffsetMs = Number(data.serverTime) - Date.now();
+    dbMod.onValue(dbMod.ref(fb.db, '.info/connected'), snap => {
+      if (snap.val() === true) {
+        setLiveStatus('ok', 'Em direto');
+      } else if (appState.hasLoadedOnce) {
+        setLiveStatus('syncing', 'A reconectar…');
       }
-    }
-  }
-
-  // Sincronização instantânea entre abas no mesmo dispositivo (ex: Moderador <-> Projeção)
-  if (broadcast && localSyncChannel && !isFirebaseEnabled() && !Array.isArray(data)) {
-    try {
-      localSyncChannel.postMessage({
-        pedidos: appState.pedidos,
-        ativo: appState.ativo,
-        inscricoesAbertas: appState.inscricoesAbertas,
-        historico: appState.historico,
-        serverTime: Date.now() + appState.serverOffsetMs
-      });
-    } catch (_) {}
-  }
-
-  // Detetar novos pedidos para alerta sonoro do moderador
-  const currentIds = new Set(appState.pedidos.map(p => p.id));
-  if (appState.hasLoadedOnce && isModeratorPage() && isModeratorLoggedIn()) {
-    let hasNew = false;
-    currentIds.forEach(id => {
-      if (!appState.knownPedidoIds.has(id)) hasNew = true;
     });
-    if (hasNew) {
-      playTone('new');
-      showToast('Novo pedido de palavra na fila.', 'info', 3000);
-    }
-  }
-  appState.knownPedidoIds = currentIds;
-  appState.hasLoadedOnce = true;
 
-  // Só volta a renderizar o DOM quando os dados realmente mudaram (evita interromper cliques no polling de 5s)
-  const signature = JSON.stringify({
-    pedidos: appState.pedidos,
-    ativo: appState.ativo,
-    inscricoesAbertas: appState.inscricoesAbertas,
-    historico: appState.historico
-  });
-  if (signature !== appState.lastRenderSignature) {
-    appState.lastRenderSignature = signature;
-    renderCurrentPage();
-  } else {
-    updateLiveTimers();
-  }
+    return fb;
+  })();
+
+  return fb.initPromise;
 }
 
-function formatHoraPedido(timestamp, rawHora) {
-  if (timestamp && Number.isFinite(timestamp) && timestamp > 0) {
-    return new Date(timestamp).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-  }
-  const s = String(rawHora || '');
-  const match = s.match(/\b(\d{2}:\d{2})(?::\d{2})?\b/);
-  return match ? match[1] : s;
+async function subscribeFirebaseDebate() {
+  const ctx = await ensureFirebase();
+  if (fb.subscribed) return;
+  fb.subscribed = true;
+  setLiveStatus('syncing', 'A ligar…');
+
+  const { ref, onValue } = ctx.api;
+  onValue(ref(ctx.db, 'debate'), snap => {
+    const val = snap.val() || {};
+    applyDebateState({
+      pedidos: Object.values(val.pedidos || {}),
+      ativo: val.ativo || null,
+      inscricoesAbertas: val.inscricoesAbertas !== false,
+      historico: Object.values(val.historico || {}),
+      tema: typeof val.tema === 'string' ? val.tema.trim() : ''
+    });
+    setLiveStatus('ok', 'Em direto');
+  }, err => {
+    setLiveStatus('error', 'Sem ligação');
+    showToast(`Erro Firebase: ${err.message}`, 'error');
+  });
 }
 
 function normalizePedido(p) {
@@ -580,79 +346,126 @@ function normalizePedido(p) {
   };
 }
 
-async function fetchState(showSyncing = false) {
-  if (isFirebaseEnabled()) {
-    await subscribeFirebaseDebate();
-    return;
-  }
-  if (appState.isFetching) return;
-  appState.isFetching = true;
-  if (showSyncing) setLiveStatus('syncing', 'A atualizar…');
+function applyDebateState(data) {
+  appState.pedidos = (data.pedidos || []).map(normalizePedido);
+  appState.ativo = data.ativo || null;
+  appState.inscricoesAbertas = data.inscricoesAbertas !== false;
+  appState.historico = Array.isArray(data.historico) ? data.historico : [];
+  appState.tema = String(data.tema || '').trim();
 
-  try {
-    const data = await apiRequest({ action: 'getPedidos' });
-    applyServerPayload(data);
-    setLiveStatus('ok', 'Em direto');
-  } catch (err) {
-    setLiveStatus('error', 'Sem ligação');
-    if (showSyncing) showToast(err.message, 'error');
-  } finally {
-    appState.isFetching = false;
+  // Alerta sonoro para novos pedidos no painel do moderador
+  const currentIds = new Set(appState.pedidos.map(p => p.id));
+  if (appState.hasLoadedOnce && isModeratorPage() && isModeratorLoggedIn()) {
+    let hasNew = false;
+    currentIds.forEach(id => {
+      if (!appState.knownPedidoIds.has(id)) hasNew = true;
+    });
+    if (hasNew) {
+      playTone('new');
+      showToast('Novo pedido de palavra na fila.', 'info', 3000);
+    }
+  }
+  appState.knownPedidoIds = currentIds;
+  appState.hasLoadedOnce = true;
+
+  const signature = JSON.stringify({
+    pedidos: appState.pedidos,
+    ativo: appState.ativo,
+    inscricoesAbertas: appState.inscricoesAbertas,
+    historico: appState.historico,
+    tema: appState.tema
+  });
+
+  if (signature !== appState.lastRenderSignature) {
+    appState.lastRenderSignature = signature;
+    renderCurrentPage();
+  } else {
+    updateLiveTimers();
   }
 }
 
 async function sendAction(params, { successMsg } = {}) {
-  if (isFirebaseEnabled()) {
-    try {
-      await firebaseSendAction(params);
-      if (successMsg) showToast(successMsg, 'success');
-      return true;
-    } catch (err) {
-      showToast(err.message || 'Erro ao guardar no Firebase.', 'error');
-      return false;
-    }
-  }
-
-  setLiveStatus('syncing', 'A guardar…');
   try {
-    const data = await apiRequest(params);
-    if (data && data.status && String(data.status).startsWith('Erro')) {
-      throw new Error(data.status.replace(/^Erro:\s*/i, ''));
-    }
-    if (data && (Array.isArray(data) || Array.isArray(data.pedidos))) {
-      applyServerPayload(data);
+    const ctx = await ensureFirebase();
+    const { ref, set, update, remove } = ctx.api;
+    const nowServer = Date.now() + appState.serverOffsetMs;
+    const action = params.action;
+
+    if (action === 'addPedido') {
+      const id = String(params.id || nowServer);
+      await set(ref(ctx.db, `debate/pedidos/${id}`), {
+        id,
+        nome: String(params.nome || '').trim().slice(0, 80),
+        tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
+        referencia: params.tipo === 'replica' ? String(params.referencia || '').trim().slice(0, 100) : '',
+        timestamp: nowServer,
+        hora: new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
+      });
+    } else if (action === 'deletePedido') {
+      await remove(ref(ctx.db, `debate/pedidos/${params.id}`));
+    } else if (action === 'ativarPedido') {
+      const id = String(params.id || nowServer);
+      const duracaoSegundos = Math.max(15, Math.min(3600, Number(params.duracaoSegundos) || 180));
+      const hora = new Date(nowServer).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+      const entry = {
+        id,
+        nome: String(params.nome || '').trim(),
+        tipo: params.tipo === 'replica' ? 'replica' : 'intervencao',
+        referencia: String(params.referencia || '').trim()
+      };
+      await update(ref(ctx.db, 'debate'), {
+        [`pedidos/${id}`]: null,
+        ativo: {
+          ...entry,
+          inicioFala: nowServer,
+          duracaoSegundos,
+          restanteSegundos: duracaoSegundos,
+          pausado: false
+        },
+        [`historico/${id}_${nowServer}`]: {
+          ...entry,
+          timestamp: nowServer,
+          hora
+        }
+      });
+    } else if (action === 'atualizarTimer') {
+      await update(ref(ctx.db, 'debate/ativo'), {
+        pausado: String(params.pausado) === 'true',
+        restanteSegundos: Math.max(0, Number(params.restanteSegundos) || 0),
+        duracaoSegundos: Math.max(15, Number(params.duracaoSegundos) || 60),
+        inicioFala: nowServer
+      });
+    } else if (action === 'encerrarFala') {
+      await set(ref(ctx.db, 'debate/ativo'), null);
+    } else if (action === 'limparFila') {
+      await set(ref(ctx.db, 'debate/pedidos'), null);
+    } else if (action === 'toggleInscricoes') {
+      await set(ref(ctx.db, 'debate/inscricoesAbertas'), String(params.abertas) === 'true');
+    } else if (action === 'limparHistorico') {
+      await set(ref(ctx.db, 'debate/historico'), null);
+    } else if (action === 'setTema') {
+      const tema = String(params.tema || '').trim().slice(0, 120);
+      await set(ref(ctx.db, 'debate/tema'), tema || null);
     } else {
-      await fetchState(false);
+      throw new Error(`Ação desconhecida: ${action}`);
     }
-    setLiveStatus('ok', 'Em direto');
+
     if (successMsg) showToast(successMsg, 'success');
     return true;
   } catch (err) {
-    setLiveStatus('error', 'Erro');
-    showToast(err.message || 'Erro ao executar ação.', 'error');
+    showToast(err.message || 'Erro ao guardar no Firebase.', 'error');
     return false;
   }
 }
 
-function startPollingAndTicks(pollMs = POLL_INTERVAL_MS, tickMs = 1000) {
-  if (!isFirebaseEnabled() && !appState.pollTimer) {
-    appState.pollTimer = setInterval(() => fetchState(false), pollMs);
-  }
+function startTimerTick(tickMs = 1000) {
   if (!appState.tickTimer) {
     appState.tickTimer = setInterval(updateLiveTimers, tickMs);
   }
 }
 
-if (localSyncChannel) {
-  localSyncChannel.addEventListener('message', e => {
-    if (!isFirebaseEnabled() && e.data) {
-      applyServerPayload(e.data, { broadcast: false });
-    }
-  });
-}
-
 // ============================================================================
-// DETEÇÃO DE PÁGINA & RENDERIZAÇÃO
+// DETEÇÃO DE PÁGINA & AUTORIZAÇÃO
 // ============================================================================
 
 function isModeratorPage() {
@@ -666,20 +479,12 @@ function isProjectionPage() {
 function isAuthorizedModeratorEmail(email) {
   const list = window.KRIOLTHINK_FIREBASE?.authorizedEmails;
   if (!Array.isArray(list) || list.length === 0) return true;
-  const cleaned = list.map(e => String(e || '').trim().toLowerCase()).filter(e => e && !e.includes('seu_email'));
-  if (cleaned.length === 0) return true;
-  return cleaned.includes(String(email || '').trim().toLowerCase());
+  const cleaned = list.map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+  return cleaned.length === 0 || cleaned.includes(String(email || '').trim().toLowerCase());
 }
 
 function isModeratorLoggedIn() {
-  if (isFirebaseEnabled()) {
-    return Boolean(fb.currentUser && isAuthorizedModeratorEmail(fb.currentUser.email));
-  }
-  return sessionStorage.getItem('kt_mod_auth') === 'true';
-}
-
-function getModeratorPassword() {
-  return sessionStorage.getItem('kt_mod_pass') || '';
+  return Boolean(fb.currentUser && isAuthorizedModeratorEmail(fb.currentUser.email));
 }
 
 function renderCurrentPage() {
@@ -741,7 +546,6 @@ function initParticipantPage() {
   radios.forEach(r => r.addEventListener('change', syncTipoUI));
   syncTipoUI();
 
-  // Sincronizar nome ao alterar para atualizar "Os Meus Pedidos" imediatamente
   nomeInput.addEventListener('blur', () => {
     const trimmed = nomeInput.value.trim();
     if (trimmed) {
@@ -750,7 +554,6 @@ function initParticipantPage() {
     }
   });
 
-  // Validação acessível inline
   const validateInput = input => {
     const valid = input.checkValidity() && (!input.required || input.value.trim().length > 0);
     input.classList.toggle('user-invalid-fallback', !valid);
@@ -778,17 +581,8 @@ function initParticipantPage() {
     }
 
     const tipo = form.querySelector('input[name="tipo"]:checked')?.value || 'intervencao';
-    const nomeOk = validateInput(nomeInput);
-    const refOk = tipo === 'replica' ? validateInput(refInput) : true;
-
-    if (!nomeOk) {
-      nomeInput.focus();
-      return;
-    }
-    if (!refOk) {
-      refInput.focus();
-      return;
-    }
+    if (!validateInput(nomeInput)) { nomeInput.focus(); return; }
+    if (tipo === 'replica' && !validateInput(refInput)) { refInput.focus(); return; }
 
     const nome = nomeInput.value.trim();
     const referencia = tipo === 'replica' ? refInput.value.trim() : '';
@@ -803,9 +597,7 @@ function initParticipantPage() {
       id: Date.now().toString(),
       nome,
       tipo,
-      referencia,
-      timestamp: Date.now(),
-      hora: new Date().toLocaleTimeString('pt-PT')
+      referencia
     }, {
       successMsg: tipo === 'replica' ? 'Pedido de réplica registado na fila!' : 'Pedido de intervenção registado na fila!'
     });
@@ -820,17 +612,24 @@ function initParticipantPage() {
     }
   });
 
-  refreshBtn.addEventListener('click', () => {
+  refreshBtn?.addEventListener('click', () => {
     const trimmed = nomeInput.value.trim();
     if (trimmed) saveParticipantName(trimmed);
-    fetchState(true);
+    renderParticipantView();
+    showToast('Ligação em tempo real ativa.', 'info', 2200);
   });
 
-  fetchState(true);
-  startPollingAndTicks();
+  subscribeFirebaseDebate();
+  startTimerTick(1000);
 }
 
 function renderParticipantView() {
+  const topicBadge = document.getElementById('participant-topic');
+  if (topicBadge) {
+    topicBadge.hidden = !appState.tema;
+    topicBadge.textContent = appState.tema;
+  }
+
   const closedBanner = document.getElementById('inscricoes-fechadas-banner');
   const submitBtn = document.getElementById('submit-pedido-btn');
   if (closedBanner && submitBtn) {
@@ -840,13 +639,13 @@ function renderParticipantView() {
 
   const meuNome = normalizeName(getSavedParticipantName() || document.getElementById('nome-participante')?.value);
 
-  // 1. Palco "A falar agora"
+  // 1. Palco "A falar agora" + Alerta tátil/visual quando for a minha vez
   const stageSection = document.getElementById('participant-stage');
   if (stageSection) {
     if (appState.ativo) {
-      const isMe = meuNome && normalizeName(appState.ativo.nome) === meuNome;
+      const isMe = Boolean(meuNome && normalizeName(appState.ativo.nome) === meuNome);
       stageSection.hidden = false;
-      stageSection.classList.toggle('is-my-turn', Boolean(isMe));
+      stageSection.classList.toggle('is-my-turn', isMe);
 
       const badge = document.getElementById('stage-badge');
       badge.className = isMe
@@ -860,18 +659,21 @@ function renderParticipantView() {
       document.getElementById('stage-speaker-meta').textContent = appState.ativo.referencia
         ? `Em resposta a: ${appState.ativo.referencia}`
         : (appState.ativo.pausado ? 'Cronómetro em pausa' : 'Intervenção em curso');
+
+      if (isMe && appState.lastAlertedMyTurnId !== appState.ativo.id) {
+        appState.lastAlertedMyTurnId = appState.ativo.id;
+        triggerVibrate([180, 90, 180]);
+        showToast('É a sua vez de falar agora!', 'success', 6000);
+        stageSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     } else {
       stageSection.hidden = true;
     }
   }
 
-  // 2. Separar e ordenar filas
-  const intervencoes = appState.pedidos
-    .filter(p => p.tipo === 'intervencao')
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const replicas = appState.pedidos
-    .filter(p => p.tipo === 'replica')
-    .sort((a, b) => a.timestamp - b.timestamp);
+  // 2. Filas ordenadas
+  const intervencoes = appState.pedidos.filter(p => p.tipo === 'intervencao').sort((a, b) => a.timestamp - b.timestamp);
+  const replicas = appState.pedidos.filter(p => p.tipo === 'replica').sort((a, b) => a.timestamp - b.timestamp);
 
   // 3. Os Meus Pedidos
   const myCard = document.getElementById('my-requests-card');
@@ -885,10 +687,13 @@ function renderParticipantView() {
     if (meusPedidos.length > 0) {
       myCard.hidden = false;
       myCount.textContent = String(meusPedidos.length);
+      let firstNextPedidoId = null;
+
       myList.innerHTML = meusPedidos.map(p => {
         const fila = p.tipo === 'replica' ? replicas : intervencoes;
         const pos = fila.findIndex(item => item.id === p.id) + 1;
         const isNext = pos === 1;
+        if (isNext && !firstNextPedidoId) firstNextPedidoId = p.id;
         const tipoLabel = p.tipo === 'replica' ? 'Réplica' : 'Intervenção';
         const badgeCls = p.tipo === 'replica' ? 'badge-replica' : 'badge-intervencao';
 
@@ -913,6 +718,12 @@ function renderParticipantView() {
           </div>
         `;
       }).join('');
+
+      if (firstNextPedidoId && appState.hasLoadedOnce && appState.lastAlertedMyNextId !== firstNextPedidoId) {
+        appState.lastAlertedMyNextId = firstNextPedidoId;
+        triggerVibrate(100);
+        showToast('Prepare-se — está em #1 na fila!', 'info', 4000);
+      }
 
       myList.querySelectorAll('[data-cancel-id]').forEach(btn => {
         btn.addEventListener('click', async () => {
@@ -980,34 +791,19 @@ function getDefaultDurationSec(tipo) {
 }
 
 function initModeratorPage() {
-  const loginForm = document.getElementById('login-form');
-  const senhaInput = document.getElementById('senha-input');
   const erroEl = document.getElementById('mensagem-erro');
-  const loginBtn = document.getElementById('login-submit-btn');
+  const googleBtn = document.getElementById('google-login-btn');
+  const temaInput = document.getElementById('debate-tema-input');
+  const projLink = document.getElementById('proj-open-link');
 
-  // Restaurar preferências locais do moderador
+  // Restaurar preferências locais
   try {
     appState.soundEnabled = localStorage.getItem('kt_sound') !== 'false';
     const savedInt = localStorage.getItem('kt_dur_int');
     const savedRep = localStorage.getItem('kt_dur_rep');
-    const savedTema = localStorage.getItem('kt_debate_tema');
     if (savedInt) document.getElementById('duracao-intervencao').value = savedInt;
     if (savedRep) document.getElementById('duracao-replica').value = savedRep;
-    if (savedTema) document.getElementById('debate-tema-input').value = savedTema;
   } catch (_) {}
-
-  const temaInput = document.getElementById('debate-tema-input');
-  const projLink = document.getElementById('proj-open-link');
-  const syncProjLink = () => {
-    if (!temaInput || !projLink) return;
-    const tema = temaInput.value.trim();
-    projLink.href = tema ? `projecao.html?tema=${encodeURIComponent(tema)}` : 'projecao.html';
-  };
-  temaInput?.addEventListener('input', () => {
-    try { localStorage.setItem('kt_debate_tema', temaInput.value.trim()); } catch (_) {}
-    syncProjLink();
-  });
-  syncProjLink();
 
   document.getElementById('duracao-intervencao')?.addEventListener('change', e => {
     try { localStorage.setItem('kt_dur_int', e.target.value); } catch (_) {}
@@ -1016,127 +812,92 @@ function initModeratorPage() {
     try { localStorage.setItem('kt_dur_rep', e.target.value); } catch (_) {}
   });
 
+  // Sincronização em tempo real do Tema do Debate (debounced 500ms)
+  let temaTimer = null;
+  const syncProjLink = () => {
+    if (!temaInput || !projLink) return;
+    const tema = temaInput.value.trim();
+    projLink.href = tema ? `projecao.html?tema=${encodeURIComponent(tema)}` : 'projecao.html';
+  };
+  temaInput?.addEventListener('input', () => {
+    syncProjLink();
+    clearTimeout(temaTimer);
+    temaTimer = setTimeout(() => {
+      if (isModeratorLoggedIn()) sendAction({ action: 'setTema', tema: temaInput.value.trim() });
+    }, 500);
+  });
+  temaInput?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(temaTimer);
+      if (isModeratorLoggedIn()) {
+        sendAction({ action: 'setTema', tema: temaInput.value.trim() }, { successMsg: 'Tema atualizado em tempo real.' });
+      }
+      temaInput.blur();
+    }
+  });
+
   const enterDashboard = () => {
     document.getElementById('login-screen').hidden = true;
     const panel = document.getElementById('painel-conteudo');
     panel.hidden = false;
     panel.style.display = 'flex';
     syncSoundButton();
-    fetchState(true);
-    startPollingAndTicks();
+    subscribeFirebaseDebate();
+    startTimerTick(1000);
   };
 
-  const googleBox = document.getElementById('google-login-box');
-  const googleBtn = document.getElementById('google-login-btn');
-  const loginSubtitle = document.getElementById('login-subtitle');
-
-  if (isFirebaseEnabled() && googleBox && googleBtn) {
-    loginForm.hidden = true;
-    googleBox.hidden = false;
-    if (loginSubtitle) {
-      loginSubtitle.textContent = 'Entre com a sua conta Google autorizada para gerir o debate em tempo real.';
-    }
-
-    googleBtn.addEventListener('click', async () => {
-      erroEl.textContent = '';
-      googleBtn.disabled = true;
-      try {
-        const ctx = await ensureFirebase();
-        const provider = new ctx.api.GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
-        const result = await ctx.api.signInWithPopup(ctx.auth, provider);
-        const user = result.user;
-        if (!isAuthorizedModeratorEmail(user?.email)) {
-          await ctx.api.signOut(ctx.auth);
-          fb.currentUser = null;
-          erroEl.textContent = `A conta ${user?.email || ''} não tem permissão de moderador.`;
-          return;
-        }
-        fb.currentUser = user;
-        enterDashboard();
-      } catch (err) {
-        console.error('Firebase Google Sign-In error:', err);
-        const code = err?.code || '';
-        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          erroEl.textContent = 'Login cancelado.';
-        } else if (code === 'auth/popup-blocked') {
-          try {
-            const ctx = await ensureFirebase();
-            const provider = new ctx.api.GoogleAuthProvider();
-            provider.setCustomParameters({ prompt: 'select_account' });
-            await ctx.api.signInWithRedirect(ctx.auth, provider);
-          } catch (redirErr) {
-            erroEl.textContent = `Popup bloqueado (${redirErr?.code || code}). Permita popups para este site.`;
-          }
-        } else if (code === 'auth/unauthorized-domain') {
-          erroEl.textContent = 'Domínio não autorizado no Firebase Auth: adicione kriolthink.github.io em Authentication → Settings → Authorized domains.';
-        } else if (code === 'auth/operation-not-allowed') {
-          erroEl.textContent = 'O login com Google ainda não está ativado no Firebase (Authentication → Sign-in method → Google → Ativar).';
-        } else {
-          erroEl.textContent = `Não foi possível entrar com a conta Google (${code || err?.message || 'erro desconhecido'}).`;
-        }
-      } finally {
-        googleBtn.disabled = false;
-      }
-    });
-  }
-
-  loginForm.addEventListener('submit', async e => {
-    e.preventDefault();
-    const senha = senhaInput.value.trim();
-    if (!senha) {
-      erroEl.textContent = 'Introduza a senha do moderador.';
-      senhaInput.focus();
-      return;
-    }
-
+  googleBtn?.addEventListener('click', async () => {
     erroEl.textContent = '';
-    loginBtn.disabled = true;
-    loginBtn.textContent = 'A verificar…';
-
+    googleBtn.disabled = true;
     try {
-      const res = await apiRequest({ action: 'verifyAuth', senha });
-      // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
-      const authorized = (typeof res?.ok === 'boolean')
-        ? res.ok
-        : (senha === LEGACY_FALLBACK_PASSWORD);
-
-      if (authorized) {
-        sessionStorage.setItem('kt_mod_auth', 'true');
-        sessionStorage.setItem('kt_mod_pass', senha);
-        enterDashboard();
-      } else {
-        erroEl.textContent = 'Senha incorreta. Tente novamente.';
-        senhaInput.value = '';
-        senhaInput.focus();
+      const ctx = await ensureFirebase();
+      const provider = new ctx.api.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const result = await ctx.api.signInWithPopup(ctx.auth, provider);
+      const user = result.user;
+      if (!isAuthorizedModeratorEmail(user?.email)) {
+        await ctx.api.signOut(ctx.auth);
+        fb.currentUser = null;
+        erroEl.textContent = `A conta ${user?.email || ''} não tem permissão de moderador.`;
+        return;
       }
-    } catch (_) {
-      if (senha === LEGACY_FALLBACK_PASSWORD) {
-        sessionStorage.setItem('kt_mod_auth', 'true');
-        sessionStorage.setItem('kt_mod_pass', senha);
-        enterDashboard();
+      fb.currentUser = user;
+      enterDashboard();
+    } catch (err) {
+      console.error('Firebase Google Sign-In error:', err);
+      const code = err?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        erroEl.textContent = 'Login cancelado.';
+      } else if (code === 'auth/popup-blocked') {
+        try {
+          const ctx = await ensureFirebase();
+          const provider = new ctx.api.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await ctx.api.signInWithRedirect(ctx.auth, provider);
+        } catch (redirErr) {
+          erroEl.textContent = `Popup bloqueado (${redirErr?.code || code}). Permita popups para este site.`;
+        }
+      } else if (code === 'auth/unauthorized-domain') {
+        erroEl.textContent = 'Domínio não autorizado no Firebase Auth: adicione kriolthink.github.io em Authentication → Settings → Authorized domains.';
+      } else if (code === 'auth/operation-not-allowed') {
+        erroEl.textContent = 'O login com Google ainda não está ativado no Firebase (Authentication → Sign-in method → Google).';
       } else {
-        erroEl.textContent = 'Não foi possível validar a senha. Verifique a ligação.';
+        erroEl.textContent = `Não foi possível entrar com a conta Google (${code || err?.message || 'erro desconhecido'}).`;
       }
     } finally {
-      loginBtn.disabled = false;
-      loginBtn.textContent = 'Entrar no Painel';
+      googleBtn.disabled = false;
     }
   });
 
   // Botões da barra de comandos
   document.getElementById('toggle-inscricoes-btn').addEventListener('click', async () => {
     const nextState = !appState.inscricoesAbertas;
-    if (appState.isLegacyBackend) {
-      showToast('Atualize o Google Apps Script (Code.gs) para sincronizar o fecho de inscrições.', 'warning');
-      return;
-    }
     await sendAction({
       action: 'toggleInscricoes',
-      abertas: String(nextState),
-      senha: getModeratorPassword()
+      abertas: String(nextState)
     }, {
-      successMsg: nextState ? 'Inscrições reabertas!' : 'Inscrições pausadas para participantes.'
+      successMsg: nextState ? 'Inscrições reabertas para participantes!' : 'Inscrições pausadas para participantes.'
     });
   });
 
@@ -1149,7 +910,10 @@ function initModeratorPage() {
     if (appState.soundEnabled) playTone('new');
   });
 
-  document.getElementById('mod-refresh-btn').addEventListener('click', () => fetchState(true));
+  document.getElementById('mod-refresh-btn').addEventListener('click', () => {
+    renderModeratorDashboard();
+    showToast('Sincronização em tempo real ativa.', 'info', 2200);
+  });
 
   // Adicionar pedido manualmente pelo painel do moderador
   const modAddForm = document.getElementById('mod-add-form');
@@ -1191,9 +955,7 @@ function initModeratorPage() {
       id: Date.now().toString(),
       nome,
       tipo,
-      referencia,
-      timestamp: Date.now() + appState.serverOffsetMs,
-      hora: new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
+      referencia
     }, {
       successMsg: `${nome} adicionado à fila de ${tipo === 'replica' ? 'réplicas' : 'intervenções'}.`
     });
@@ -1217,21 +979,12 @@ function initModeratorPage() {
       confirmLabel: 'Limpar Fila',
       danger: true
     });
-    if (!ok) return;
-
-    if (appState.isLegacyBackend) {
-      for (const p of [...appState.pedidos]) {
-        await sendAction({ action: 'deletePedido', id: p.id });
-      }
-      showToast('Fila limpa.', 'success');
-    } else {
-      await sendAction({ action: 'limparFila', senha: getModeratorPassword() }, { successMsg: 'Fila limpa com sucesso.' });
-    }
+    if (ok) await sendAction({ action: 'limparFila' }, { successMsg: 'Fila limpa com sucesso.' });
   });
 
   document.getElementById('copy-history-btn')?.addEventListener('click', copyDebateSummary);
 
-  // Atalhos de teclado do moderador (Espaço: pausar/retomar, +: +30s)
+  // Atalhos de teclado (Espaço: pausar/retomar, +: +30s)
   document.addEventListener('keydown', e => {
     if (!isModeratorLoggedIn() || !appState.ativo) return;
     if (document.querySelector('dialog[open]')) return;
@@ -1256,31 +1009,21 @@ function initModeratorPage() {
       confirmLabel: 'Reiniciar Histórico',
       danger: true
     });
-    if (!ok) return;
-
-    if (appState.isLegacyBackend) {
-      appState.historico = [];
-      renderModeratorDashboard();
-      showToast('Histórico local reiniciado.', 'success');
-    } else {
-      await sendAction({ action: 'limparHistorico', senha: getModeratorPassword() }, { successMsg: 'Histórico reiniciado.' });
-    }
+    if (ok) await sendAction({ action: 'limparHistorico' }, { successMsg: 'Histórico reiniciado.' });
   });
 
   document.getElementById('logout-btn').addEventListener('click', async () => {
     const ok = await confirmAction({
       title: 'Terminar sessão?',
-      message: 'Terá de introduzir novamente a senha para voltar ao painel.',
+      message: 'Terá de voltar a entrar com a sua conta Google para gerir o debate.',
       confirmLabel: 'Terminar Sessão',
       danger: true
     });
     if (!ok) return;
-    if (isFirebaseEnabled() && fb.ready) {
+    if (fb.ready) {
       await fb.api.signOut(fb.auth).catch(() => {});
       fb.currentUser = null;
     }
-    sessionStorage.removeItem('kt_mod_auth');
-    sessionStorage.removeItem('kt_mod_pass');
     window.location.reload();
   });
 
@@ -1296,27 +1039,23 @@ function initModeratorPage() {
     }
   });
 
-  if (isFirebaseEnabled()) {
-    ensureFirebase().then(ctx => {
-      if (!ctx) return;
-      ctx.api.onAuthStateChanged(ctx.auth, async user => {
-        if (user && isAuthorizedModeratorEmail(user.email)) {
-          fb.currentUser = user;
-          enterDashboard();
-        } else if (user) {
-          await ctx.api.signOut(ctx.auth).catch(() => {});
-          fb.currentUser = null;
-          erroEl.textContent = `A conta ${user.email || ''} não tem permissão de moderador.`;
-        } else {
-          fb.currentUser = null;
-        }
-      });
-    }).catch(() => {});
-  } else if (isModeratorLoggedIn()) {
-    enterDashboard();
-  } else {
-    senhaInput.focus();
-  }
+  // Restaurar sessão Google ativa automaticamente
+  ensureFirebase().then(ctx => {
+    ctx.api.onAuthStateChanged(ctx.auth, async user => {
+      if (user && isAuthorizedModeratorEmail(user.email)) {
+        fb.currentUser = user;
+        enterDashboard();
+      } else if (user) {
+        await ctx.api.signOut(ctx.auth).catch(() => {});
+        fb.currentUser = null;
+        erroEl.textContent = `A conta ${user.email || ''} não tem permissão de moderador.`;
+      } else {
+        fb.currentUser = null;
+      }
+    });
+  }).catch(err => {
+    erroEl.textContent = err.message;
+  });
 }
 
 function syncSoundButton() {
@@ -1327,8 +1066,7 @@ function syncSoundButton() {
 }
 
 function getParticipantShareUrl() {
-  const url = new URL('index.html', window.location.href);
-  return url.toString();
+  return new URL('index.html', window.location.href).toString();
 }
 
 let qrLibPromise = null;
@@ -1368,31 +1106,13 @@ async function openShareQrModal() {
 async function activateSpeaker(pedido) {
   const duracaoSegundos = getDefaultDurationSec(pedido.tipo);
   appState.overtimeBeepedForId = null;
-
-  if (appState.isLegacyBackend) {
-    // Modo retrocompatível até Code.gs ser publicado
-    await sendAction({ action: 'deletePedido', id: pedido.id });
-    appState.ativo = {
-      ...pedido,
-      inicioFala: Date.now(),
-      duracaoSegundos,
-      restanteSegundos: duracaoSegundos,
-      pausado: false
-    };
-    appState.historico.push({ ...pedido, timestamp: Date.now() });
-    renderModeratorDashboard();
-    showToast(`A dar palavra a ${pedido.nome}.`, 'success');
-    return;
-  }
-
   await sendAction({
     action: 'ativarPedido',
     id: pedido.id,
     nome: pedido.nome,
     tipo: pedido.tipo,
     referencia: pedido.referencia,
-    duracaoSegundos,
-    senha: getModeratorPassword()
+    duracaoSegundos
   }, { successMsg: `A dar palavra a ${pedido.nome}.` });
 }
 
@@ -1405,34 +1125,18 @@ async function updateActiveTimer(changes) {
     ? changes.duracaoSegundos
     : Math.max(appState.ativo.duracaoSegundos || 60, nextRestante);
 
-  appState.ativo = {
-    ...appState.ativo,
-    pausado: nextPausado,
-    restanteSegundos: nextRestante,
-    duracaoSegundos: nextDuracao,
-    inicioFala: Date.now() + appState.serverOffsetMs
-  };
   if (nextRestante > 0) appState.overtimeBeepedForId = null;
-  renderModeratorDashboard();
 
-  if (!appState.isLegacyBackend) {
-    await sendAction({
-      action: 'atualizarTimer',
-      pausado: String(nextPausado),
-      restanteSegundos: String(nextRestante),
-      duracaoSegundos: String(nextDuracao),
-      senha: getModeratorPassword()
-    });
-  }
+  await sendAction({
+    action: 'atualizarTimer',
+    pausado: String(nextPausado),
+    restanteSegundos: String(nextRestante),
+    duracaoSegundos: String(nextDuracao)
+  });
 }
 
 async function finishActiveSpeech() {
-  if (appState.isLegacyBackend) {
-    appState.ativo = null;
-    renderModeratorDashboard();
-    return;
-  }
-  await sendAction({ action: 'encerrarFala', senha: getModeratorPassword() }, { successMsg: 'Fala concluída.' });
+  await sendAction({ action: 'encerrarFala' }, { successMsg: 'Fala concluída.' });
 }
 
 function getSpeakerCountsMap() {
@@ -1450,22 +1154,28 @@ function getSpeakerCountsMap() {
 }
 
 function renderModeratorDashboard() {
-  // 1. Botão de Inscrições
+  // 1. Botão explícito de Pausar / Reabrir Inscrições
   const inscBtn = document.getElementById('toggle-inscricoes-btn');
   if (inscBtn) {
     inscBtn.innerHTML = appState.inscricoesAbertas
-      ? `${ICONS.dotOpen} Inscrições Abertas`
-      : `${ICONS.pause} Inscrições Fechadas`;
+      ? `${ICONS.pause} Pausar Inscrições`
+      : `${ICONS.play} Reabrir Inscrições`;
     inscBtn.className = appState.inscricoesAbertas ? 'btn btn-secondary btn-sm' : 'btn btn-amber btn-sm';
   }
 
+  // Sincronizar campo de tema se não estiver a ser editado
+  const temaInput = document.getElementById('debate-tema-input');
+  const projLink = document.getElementById('proj-open-link');
+  if (temaInput && document.activeElement !== temaInput && temaInput.value !== appState.tema) {
+    temaInput.value = appState.tema;
+  }
+  if (projLink) {
+    projLink.href = appState.tema ? `projecao.html?tema=${encodeURIComponent(appState.tema)}` : 'projecao.html';
+  }
+
   // 2. Filas ordenadas
-  const intervencoes = appState.pedidos
-    .filter(p => p.tipo === 'intervencao')
-    .sort((a, b) => a.timestamp - b.timestamp);
-  const replicas = appState.pedidos
-    .filter(p => p.tipo === 'replica')
-    .sort((a, b) => a.timestamp - b.timestamp);
+  const intervencoes = appState.pedidos.filter(p => p.tipo === 'intervencao').sort((a, b) => a.timestamp - b.timestamp);
+  const replicas = appState.pedidos.filter(p => p.tipo === 'replica').sort((a, b) => a.timestamp - b.timestamp);
 
   const totalBadge = document.getElementById('total-pending-badge');
   if (totalBadge) {
@@ -1543,12 +1253,8 @@ function renderModeratorDashboard() {
         </div>
       `;
 
-      if (nextRep) {
-        document.getElementById('btn-call-next-rep').addEventListener('click', () => activateSpeaker(nextRep));
-      }
-      if (nextInt) {
-        document.getElementById('btn-call-next-int').addEventListener('click', () => activateSpeaker(nextInt));
-      }
+      if (nextRep) document.getElementById('btn-call-next-rep').addEventListener('click', () => activateSpeaker(nextRep));
+      if (nextInt) document.getElementById('btn-call-next-int').addEventListener('click', () => activateSpeaker(nextInt));
     }
   }
 
@@ -1617,14 +1323,11 @@ function renderModeratorDashboard() {
           confirmLabel: 'Remover',
           danger: true
         });
-        if (ok) {
-          sendAction({ action: 'deletePedido', id: btn.dataset.deleteId }, { successMsg: 'Pedido removido.' });
-        }
+        if (ok) sendAction({ action: 'deletePedido', id: btn.dataset.deleteId }, { successMsg: 'Pedido removido.' });
       });
     });
   }
 
-  // 5. Histórico e Resumo
   renderHistorySection(countsMap);
   updateLiveTimers();
 }
@@ -1639,7 +1342,7 @@ function copyDebateSummary() {
   const totalRep = appState.historico.filter(h => h.tipo === 'replica').length;
   const countsMap = getSpeakerCountsMap();
   const rows = Array.from(countsMap.values()).sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome));
-  const tema = document.getElementById('debate-tema-input')?.value.trim();
+  const tema = appState.tema || document.getElementById('debate-tema-input')?.value.trim();
 
   const lines = [
     'Resumo do Debate — Kriol Think',
@@ -1731,11 +1434,10 @@ function renderHistorySection(countsMap) {
 }
 
 // ============================================================================
-// ATUALIZAÇÃO CONTÍNUA DE CRONÓMETROS (1s)
+// ATUALIZAÇÃO CONTÍNUA DE CRONÓMETROS
 // ============================================================================
 
 function updateLiveTimers() {
-  // 1. Tempos de espera na fila
   document.querySelectorAll('.tempo-espera').forEach(el => {
     const ts = Number(el.getAttribute('data-timestamp'));
     if (!ts) return;
@@ -1746,7 +1448,6 @@ function updateLiveTimers() {
     el.classList.toggle('is-long', mins >= 5);
   });
 
-  // 2. Cronómetro do Orador Ativo (Participante e Moderador)
   if (!appState.ativo) return;
   const rem = getRemainingSeconds(appState.ativo);
   const dur = Math.max(1, Number(appState.ativo.duracaoSegundos || 180));
@@ -1768,14 +1469,12 @@ function updateLiveTimers() {
   updateStage('participant-stage', 'stage-timer-display', 'stage-timer-bar');
   updateStage('moderator-stage', 'mod-timer-display', 'mod-timer-bar');
 
-  // Alerta sonoro único no painel do moderador quando o tempo esgota
   if (isOvertime && isModeratorPage() && isModeratorLoggedIn() && appState.overtimeBeepedForId !== appState.ativo.id) {
     appState.overtimeBeepedForId = appState.ativo.id;
     playTone('overtime');
     showToast(`Tempo esgotado para ${appState.ativo.nome}.`, 'warning');
   }
 
-  // Ecrã de Projeção (30s aviso -> 10s pulso -> tempo esgotado negativo)
   if (isProjectionPage()) {
     const projStage = document.getElementById('projection-stage');
     const projTimer = document.getElementById('proj-timer-display');
@@ -1824,17 +1523,6 @@ function updateLiveTimers() {
 // ============================================================================
 
 function initProjectionPage() {
-  // 0. Tema do debate via parâmetro ?tema=...
-  const temaParam = new URLSearchParams(window.location.search).get('tema')?.trim().slice(0, 120);
-  if (temaParam) {
-    const idleTopic = document.getElementById('proj-idle-topic');
-    const activeTopic = document.getElementById('proj-active-topic');
-    if (idleTopic) { idleTopic.textContent = temaParam; idleTopic.hidden = false; }
-    if (activeTopic) { activeTopic.textContent = temaParam; activeTopic.hidden = false; }
-    document.title = `${temaParam} — Kriol Think Projeção`;
-  }
-
-  // 1. Tema independente (padrão escuro para auditório)
   const meta = document.querySelector('meta[name="color-scheme"]');
   document.getElementById('proj-theme-btn')?.addEventListener('click', () => {
     const next = meta.content === 'light' ? 'dark' : 'light';
@@ -1842,7 +1530,6 @@ function initProjectionPage() {
     try { localStorage.setItem('kt_proj_scheme', next); } catch (_) {}
   });
 
-  // 2. Som opcional (desligado por defeito na projeção)
   const soundBtn = document.getElementById('proj-sound-btn');
   const syncProjSound = () => {
     if (!soundBtn) return;
@@ -1861,7 +1548,6 @@ function initProjectionPage() {
   });
   syncProjSound();
 
-  // 3. Ecrã Cheio (botão + tecla F)
   const fsBtn = document.getElementById('proj-fullscreen-btn');
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -1877,7 +1563,6 @@ function initProjectionPage() {
     }
   });
 
-  // 4. Auto-ocultação dos controlos após 3s com o rato parado
   const controlsEl = document.getElementById('proj-controls');
   let hideTimer = null;
   let hoveringControls = false;
@@ -1896,7 +1581,6 @@ function initProjectionPage() {
   });
   scheduleHide();
 
-  // 5. Screen Wake Lock (evita que o ecrã adormeça durante o debate)
   const requestWakeLock = () => {
     if ('wakeLock' in navigator) {
       navigator.wakeLock.request('screen').catch(() => {});
@@ -1907,7 +1591,6 @@ function initProjectionPage() {
     if (document.visibilityState === 'visible') requestWakeLock();
   });
 
-  // 6. Gerar QR Codes (Espera + Lateral) uma única vez
   const shareUrl = getParticipantShareUrl();
   const displayUrl = shareUrl.replace(/^https?:\/\//, '').replace(/\/index\.html$/, '');
   const urlEl = document.getElementById('proj-idle-url');
@@ -1924,9 +1607,8 @@ function initProjectionPage() {
     if (sideBox) sideBox.innerHTML = svg;
   }).catch(() => {});
 
-  // 7. Polling rápido (3s) e tick de alta precisão (250ms)
-  fetchState(true);
-  startPollingAndTicks(3000, 250);
+  subscribeFirebaseDebate();
+  startTimerTick(250);
 }
 
 function renderProjectionView() {
@@ -1934,6 +1616,15 @@ function renderProjectionView() {
   const activeView = document.getElementById('proj-active-view');
   const idleView = document.getElementById('proj-idle-view');
   const sideQrCard = document.getElementById('proj-side-qr-card');
+
+  // Tema em tempo real (Firebase tem prioridade; fallback para ?tema= no URL)
+  const urlTema = new URLSearchParams(window.location.search).get('tema')?.trim().slice(0, 120) || '';
+  const activeTema = appState.tema || urlTema;
+  const idleTopic = document.getElementById('proj-idle-topic');
+  const activeTopic = document.getElementById('proj-active-topic');
+  if (idleTopic) { idleTopic.textContent = activeTema; idleTopic.hidden = !activeTema; }
+  if (activeTopic) { activeTopic.textContent = activeTema; activeTopic.hidden = !activeTema; }
+  document.title = activeTema ? `${activeTema} — Kriol Think Projeção` : 'Kriol Think — Ecrã de Projeção';
 
   if (appState.ativo) {
     const a = appState.ativo;
@@ -1973,7 +1664,6 @@ function renderProjectionView() {
     }
   }
 
-  // Renderizar filas laterais (até 5 por secção para manter ecrã limpo)
   const MAX_VISIBLE = 5;
   const intervencoes = appState.pedidos.filter(p => p.tipo === 'intervencao').sort((a, b) => a.timestamp - b.timestamp);
   const replicas = appState.pedidos.filter(p => p.tipo === 'replica').sort((a, b) => a.timestamp - b.timestamp);

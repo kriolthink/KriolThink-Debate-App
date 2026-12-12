@@ -1151,6 +1151,61 @@ function initModeratorPage() {
 
   document.getElementById('mod-refresh-btn').addEventListener('click', () => fetchState(true));
 
+  // Adicionar pedido manualmente pelo painel do moderador
+  const modAddForm = document.getElementById('mod-add-form');
+  const modAddNome = document.getElementById('mod-add-nome');
+  const modAddTipo = document.getElementById('mod-add-tipo');
+  const modAddRef = document.getElementById('mod-add-ref');
+  const modAddBtn = document.getElementById('mod-add-btn');
+
+  const syncModAddTipo = () => {
+    if (!modAddTipo || !modAddRef || !modAddBtn) return;
+    const isRep = modAddTipo.value === 'replica';
+    modAddRef.hidden = !isRep;
+    modAddRef.required = isRep;
+    modAddBtn.className = isRep ? 'btn btn-replica btn-sm' : 'btn btn-primary btn-sm';
+  };
+  modAddTipo?.addEventListener('change', syncModAddTipo);
+  syncModAddTipo();
+
+  modAddForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const nome = modAddNome.value.trim();
+    const tipo = modAddTipo.value === 'replica' ? 'replica' : 'intervencao';
+    const referencia = tipo === 'replica' ? modAddRef.value.trim() : '';
+
+    if (!nome) {
+      showToast('Introduza o nome do participante.', 'warning');
+      modAddNome.focus();
+      return;
+    }
+    if (tipo === 'replica' && !referencia) {
+      showToast('Indique a quem responde a réplica.', 'warning');
+      modAddRef.focus();
+      return;
+    }
+
+    modAddBtn.disabled = true;
+    const ok = await sendAction({
+      action: 'addPedido',
+      id: Date.now().toString(),
+      nome,
+      tipo,
+      referencia,
+      timestamp: Date.now() + appState.serverOffsetMs,
+      hora: new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
+    }, {
+      successMsg: `${nome} adicionado à fila de ${tipo === 'replica' ? 'réplicas' : 'intervenções'}.`
+    });
+    modAddBtn.disabled = false;
+
+    if (ok) {
+      modAddNome.value = '';
+      modAddRef.value = '';
+      modAddNome.focus();
+    }
+  });
+
   document.getElementById('clear-queue-btn').addEventListener('click', async () => {
     if (appState.pedidos.length === 0) {
       showToast('A fila já está vazia.', 'info');

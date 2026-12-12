@@ -845,6 +845,43 @@ input[type="number"]:focus {
   color: var(--text-secondary);
 }
 
+.mod-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.85rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+}
+
+.mod-add-bar input[type="text"] {
+  flex: 1 1 180px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+}
+
+.mod-add-bar select {
+  padding: 0.5rem 0.75rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mod-add-bar select:focus {
+  outline: none;
+  border-color: var(--kt-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kt-blue) 18%, transparent);
+}
+
 .moderator-queues {
   display: grid;
   grid-template-columns: 1fr 1fr;

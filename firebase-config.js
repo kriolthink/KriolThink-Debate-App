@@ -21,7 +21,7 @@ window.KRIOLTHINK_FIREBASE = {
 
   // Cole aqui o objeto firebaseConfig gerado na Consola do Firebase
   config: {
-    apiKey: "[GCP_API_KEY]",
+    apiKey: "AIzaSyBFVP3BilpFsU_gYkCdN0i0f4_FAcDSly0",
     authDomain: "kriolthink-debate.firebaseapp.com",
     databaseURL: "https://kriolthink-debate-default-rtdb.europe-west1.firebasedatabase.app",
     projectId: "kriolthink-debate",

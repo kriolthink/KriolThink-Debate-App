@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body class="page-projection">
   <!-- Controlos flutuantes discretos (desaparecem automaticamente com rato parado) -->
@@ -51,9 +51,12 @@
       <!-- Estado Ativo: Alguém a falar -->
       <div id="proj-active-view" class="proj-active-view" hidden>
         <div class="proj-stage-top">
-          <span class="logo-wrap proj-logo-sm">
-            <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
-          </span>
+          <div class="proj-brand-row">
+            <span class="logo-wrap proj-logo-sm">
+              <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+            </span>
+            <span id="proj-active-topic" class="proj-active-topic" hidden></span>
+          </div>
           <div class="proj-badges-row">
             <span id="proj-type-badge" class="badge badge-intervencao proj-badge-lg"></span>
             <span id="proj-paused-badge" class="badge badge-neutral proj-badge-lg" hidden>Em pausa</span>
@@ -80,6 +83,7 @@
           <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
         </span>
         <p class="proj-tagline">Dibati Livri, Konsénsia Fórti</p>
+        <h1 id="proj-idle-topic" class="proj-idle-topic" hidden></h1>
 
         <div class="proj-idle-qr-card">
           <div id="proj-idle-qr" class="proj-qr-svg" aria-label="QR Code para pedir a palavra"></div>
@@ -132,6 +136,6 @@
     </aside>
   </main>
 
-  <script src="script.js?v=4"></script>
+  <script src="script.js?v=5"></script>
 </body>
 </html>

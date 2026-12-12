@@ -767,9 +767,24 @@ function initModeratorPage() {
     appState.soundEnabled = localStorage.getItem('kt_sound') !== 'false';
     const savedInt = localStorage.getItem('kt_dur_int');
     const savedRep = localStorage.getItem('kt_dur_rep');
+    const savedTema = localStorage.getItem('kt_debate_tema');
     if (savedInt) document.getElementById('duracao-intervencao').value = savedInt;
     if (savedRep) document.getElementById('duracao-replica').value = savedRep;
+    if (savedTema) document.getElementById('debate-tema-input').value = savedTema;
   } catch (_) {}
+
+  const temaInput = document.getElementById('debate-tema-input');
+  const projLink = document.getElementById('proj-open-link');
+  const syncProjLink = () => {
+    if (!temaInput || !projLink) return;
+    const tema = temaInput.value.trim();
+    projLink.href = tema ? `projecao.html?tema=${encodeURIComponent(tema)}` : 'projecao.html';
+  };
+  temaInput?.addEventListener('input', () => {
+    try { localStorage.setItem('kt_debate_tema', temaInput.value.trim()); } catch (_) {}
+    syncProjLink();
+  });
+  syncProjLink();
 
   document.getElementById('duracao-intervencao')?.addEventListener('change', e => {
     try { localStorage.setItem('kt_dur_int', e.target.value); } catch (_) {}
@@ -879,6 +894,26 @@ function initModeratorPage() {
       showToast('Fila limpa.', 'success');
     } else {
       await sendAction({ action: 'limparFila', senha: getModeratorPassword() }, { successMsg: 'Fila limpa com sucesso.' });
+    }
+  });
+
+  document.getElementById('copy-history-btn')?.addEventListener('click', copyDebateSummary);
+
+  // Atalhos de teclado do moderador (Espaço: pausar/retomar, +: +30s)
+  document.addEventListener('keydown', e => {
+    if (!isModeratorLoggedIn() || !appState.ativo) return;
+    if (document.querySelector('dialog[open]')) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      updateActiveTimer({ pausado: !appState.ativo.pausado });
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      const rem = Math.max(0, getRemainingSeconds(appState.ativo));
+      updateActiveTimer({ restanteSegundos: rem + 30 });
     }
   });
 
@@ -1116,6 +1151,7 @@ function renderModeratorDashboard() {
           </button>
           <button type="button" id="btn-timer-plus30" class="btn btn-secondary btn-sm">+30s</button>
           <button type="button" id="btn-timer-reset" class="btn btn-ghost btn-sm">${ICONS.reset} Reiniciar</button>
+          <span class="kbd-hint">Espaço: Pausar · +: +30s</span>
           <button type="button" id="btn-finish-speech" class="btn btn-primary btn-sm" style="margin-left:auto;">
             ${ICONS.check} Concluir Fala
           </button>
@@ -1239,6 +1275,50 @@ function renderModeratorDashboard() {
   // 5. Histórico e Resumo
   renderHistorySection(countsMap);
   updateLiveTimers();
+}
+
+function copyDebateSummary() {
+  const total = appState.historico.length;
+  if (total === 0) {
+    showToast('Ainda não há participações no histórico para copiar.', 'info');
+    return;
+  }
+  const totalInt = appState.historico.filter(h => h.tipo !== 'replica').length;
+  const totalRep = appState.historico.filter(h => h.tipo === 'replica').length;
+  const countsMap = getSpeakerCountsMap();
+  const rows = Array.from(countsMap.values()).sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome));
+  const tema = document.getElementById('debate-tema-input')?.value.trim();
+
+  const lines = [
+    'Resumo do Debate — Kriol Think',
+    ...(tema ? [`Tema: ${tema}`] : []),
+    `Data: ${new Date().toLocaleDateString('pt-PT')}`,
+    `Total de falas: ${total} (${totalInt} intervenções · ${totalRep} réplicas)`,
+    '',
+    'Participações:',
+    ...rows.map(r => `- ${r.nome}: ${r.total} (${r.intervencoes} interv., ${r.replicas} répl.)`)
+  ];
+  const text = lines.join('\n');
+
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text)
+      .then(() => showToast('Resumo copiado para a área de transferência!', 'success'))
+      .catch(() => fallbackCopyText(text));
+  } else {
+    fallbackCopyText(text);
+  }
+}
+
+function fallbackCopyText(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  showToast('Resumo copiado!', 'success');
 }
 
 function renderHistorySection(countsMap) {
@@ -1392,6 +1472,16 @@ function updateLiveTimers() {
 // ============================================================================
 
 function initProjectionPage() {
+  // 0. Tema do debate via parâmetro ?tema=...
+  const temaParam = new URLSearchParams(window.location.search).get('tema')?.trim().slice(0, 120);
+  if (temaParam) {
+    const idleTopic = document.getElementById('proj-idle-topic');
+    const activeTopic = document.getElementById('proj-active-topic');
+    if (idleTopic) { idleTopic.textContent = temaParam; idleTopic.hidden = false; }
+    if (activeTopic) { activeTopic.textContent = temaParam; activeTopic.hidden = false; }
+    document.title = `${temaParam} — Kriol Think Projeção`;
+  }
+
   // 1. Tema independente (padrão escuro para auditório)
   const meta = document.querySelector('meta[name="color-scheme"]');
   document.getElementById('proj-theme-btn')?.addEventListener('click', () => {

@@ -834,6 +834,17 @@ input[type="number"]:focus {
   text-align: center;
 }
 
+.tema-input-inline {
+  width: 210px !important;
+  padding: 0.4rem 0.65rem !important;
+  font-size: 0.82rem !important;
+}
+
+.kbd-hint {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
 .moderator-queues {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1297,6 +1308,32 @@ body.page-projection.controls-hidden .proj-controls {
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
+}
+
+.proj-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.proj-active-topic {
+  font-size: clamp(0.88rem, 1.25vw, 1.08rem);
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-left: 0.85rem;
+  border-left: 2px solid var(--border-strong);
+  max-width: 44ch;
+}
+
+.proj-idle-topic {
+  margin: 0.25rem 0 0;
+  font-size: clamp(1.5rem, 3.2vw, 2.6rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-primary);
+  max-width: 28ch;
 }
 
 .proj-logo-sm .logo-imagem {

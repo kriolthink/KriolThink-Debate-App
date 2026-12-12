@@ -1055,12 +1055,25 @@ function initModeratorPage() {
         fb.currentUser = user;
         enterDashboard();
       } catch (err) {
-        if (err?.code === 'auth/popup-closed-by-user') {
+        console.error('Firebase Google Sign-In error:', err);
+        const code = err?.code || '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           erroEl.textContent = 'Login cancelado.';
-        } else if (err?.code === 'auth/unauthorized-domain') {
-          erroEl.textContent = 'Domínio não autorizado no Firebase Auth (adicione kriolthink.github.io nas Definições).';
+        } else if (code === 'auth/popup-blocked') {
+          try {
+            const ctx = await ensureFirebase();
+            const provider = new ctx.api.GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            await ctx.api.signInWithRedirect(ctx.auth, provider);
+          } catch (redirErr) {
+            erroEl.textContent = `Popup bloqueado (${redirErr?.code || code}). Permita popups para este site.`;
+          }
+        } else if (code === 'auth/unauthorized-domain') {
+          erroEl.textContent = 'Domínio não autorizado no Firebase Auth: adicione kriolthink.github.io em Authentication → Settings → Authorized domains.';
+        } else if (code === 'auth/operation-not-allowed') {
+          erroEl.textContent = 'O login com Google ainda não está ativado no Firebase (Authentication → Sign-in method → Google → Ativar).';
         } else {
-          erroEl.textContent = 'Não foi possível entrar com a conta Google. Tente novamente.';
+          erroEl.textContent = `Não foi possível entrar com a conta Google (${code || err?.message || 'erro desconhecido'}).`;
         }
       } finally {
         googleBtn.disabled = false;

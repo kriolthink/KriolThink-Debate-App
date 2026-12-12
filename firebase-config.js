@@ -10,22 +10,23 @@
 
 window.KRIOLTHINK_FIREBASE = {
   // Mude para true assim que colar a configuração abaixo
-  enabled: false,
+  enabled: true,
 
   // Lista de emails Google autorizados a entrar no Painel do Moderador
   // (Adicione o(s) mesmo(s) email(s) também em firebase/database.rules.json)
   authorizedEmails: [
-    'SEU_EMAIL@gmail.com'
+    'edsonfcp@gmail.com',
+    'kriolthink@gmail.com'
   ],
 
   // Cole aqui o objeto firebaseConfig gerado na Consola do Firebase
   config: {
-    apiKey: 'COLAR_AQUI',
-    authDomain: 'COLAR_AQUI',
-    databaseURL: 'COLAR_AQUI',
-    projectId: 'COLAR_AQUI',
-    storageBucket: 'COLAR_AQUI',
-    messagingSenderId: 'COLAR_AQUI',
-    appId: 'COLAR_AQUI'
+    apiKey: "[GCP_API_KEY]",
+    authDomain: "kriolthink-debate.firebaseapp.com",
+    databaseURL: "https://kriolthink-debate-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "kriolthink-debate",
+    storageBucket: "kriolthink-debate.firebasestorage.app",
+    messagingSenderId: "258509807974",
+    appId: "1:258509807974:web:2a1575324b05dc44fbe8a7"
   }
 };

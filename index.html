@@ -39,8 +39,12 @@
           <span id="live-indicator-text">A ligar…</span>
         </span>
         <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Alternar tema claro ou escuro" title="Alternar tema">
-          <span class="icon-moon" aria-hidden="true">🌙</span>
-          <span class="icon-sun" aria-hidden="true">☀️</span>
+          <span class="icon-moon" aria-hidden="true">
+            <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </span>
+          <span class="icon-sun" aria-hidden="true">
+            <svg class="icon icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </span>
           <span class="visually-hidden">Alternar tema</span>
         </button>
       </div>
@@ -81,7 +85,7 @@
       </div>
 
       <div id="inscricoes-fechadas-banner" class="banner-closed" hidden role="status">
-        <span aria-hidden="true">⏸️</span>
+        <svg class="icon icon-lg" aria-hidden="true" style="margin-top:2px; color:var(--kt-amber);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/></svg>
         <div>
           <strong>Inscrições temporariamente fechadas</strong>
           <div>O moderador pausou novos pedidos de palavra neste momento.</div>
@@ -111,14 +115,20 @@
           <div class="type-option">
             <input type="radio" id="tipo-intervencao" name="tipo" value="intervencao" checked>
             <label for="tipo-intervencao" class="type-card">
-              <strong>🎙️ Intervenção</strong>
+              <strong>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+                Intervenção
+              </strong>
               <span>Novo ponto ou reflexão no debate</span>
             </label>
           </div>
           <div class="type-option">
             <input type="radio" id="tipo-replica" name="tipo" value="replica">
             <label for="tipo-replica" class="type-card">
-              <strong>💬 Réplica</strong>
+              <strong>
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                Réplica
+              </strong>
               <span>Resposta direta a alguém ou tópico</span>
             </label>
           </div>
@@ -153,7 +163,8 @@
           <p class="card-subtitle">Ordem atual em tempo real</p>
         </div>
         <button type="button" id="refresh-btn" class="btn btn-secondary btn-sm">
-          ↻ Atualizar
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          Atualizar
         </button>
       </div>
 

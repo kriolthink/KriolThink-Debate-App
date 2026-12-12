@@ -27,6 +27,20 @@ const appState = {
 
 let jsonpSeq = 0;
 
+// Ícones SVG minimalistas (traço uniforme 2px, herdam currentColor)
+const ICONS = {
+  mic: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>',
+  reply: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  bell: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  bellOff: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><line x1="2" x2="22" y1="2" y2="22"/></svg>',
+  pause: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>',
+  play: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
+  reset: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>',
+  check: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
+  x: '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>',
+  dotOpen: '<span class="status-dot-open" aria-hidden="true"></span>'
+};
+
 // ============================================================================
 // UTILITÁRIOS (SEGURANÇA, TEMPO, SOM, TOASTS, DIÁLOGOS, TEMA)
 // ============================================================================
@@ -116,7 +130,7 @@ function showToast(message, variant = 'info', durationMs = 4500) {
   toast.className = `toast toast-${variant}`;
   toast.innerHTML = `
     <span>${escapeHtml(message)}</span>
-    <button type="button" class="toast-close" aria-label="Fechar notificação">×</button>
+    <button type="button" class="toast-close" aria-label="Fechar notificação">${ICONS.x}</button>
   `;
 
   let dismissTimer = null;
@@ -607,9 +621,9 @@ function renderParticipantView() {
       badge.className = isMe
         ? 'badge badge-success'
         : (appState.ativo.tipo === 'replica' ? 'badge badge-replica' : 'badge badge-intervencao');
-      badge.textContent = isMe
-        ? '🎤 É a sua vez de falar!'
-        : (appState.ativo.tipo === 'replica' ? 'A falar agora · Réplica' : 'A falar agora · Intervenção');
+      badge.innerHTML = isMe
+        ? `${ICONS.mic} É a sua vez de falar!`
+        : (appState.ativo.tipo === 'replica' ? `${ICONS.reply} A falar agora · Réplica` : `${ICONS.mic} A falar agora · Intervenção`);
 
       document.getElementById('stage-speaker-name').textContent = appState.ativo.nome;
       document.getElementById('stage-speaker-meta').textContent = appState.ativo.referencia
@@ -718,8 +732,8 @@ function renderParticipantView() {
     `;
 
     publicBox.innerHTML =
-      renderPublicCol('🎙️ Intervenções', intervencoes, 'badge-intervencao') +
-      renderPublicCol('💬 Réplicas', replicas, 'badge-replica');
+      renderPublicCol(`${ICONS.mic} Intervenções`, intervencoes, 'badge-intervencao') +
+      renderPublicCol(`${ICONS.reply} Réplicas`, replicas, 'badge-replica');
   }
 }
 
@@ -914,7 +928,7 @@ function syncSoundButton() {
   const btn = document.getElementById('toggle-sound-btn');
   if (!btn) return;
   btn.setAttribute('aria-pressed', String(appState.soundEnabled));
-  btn.textContent = appState.soundEnabled ? '🔔 Som: Ligado' : '🔕 Som: Desligado';
+  btn.innerHTML = appState.soundEnabled ? `${ICONS.bell} Som: Ligado` : `${ICONS.bellOff} Som: Desligado`;
 }
 
 function getParticipantShareUrl() {
@@ -1044,7 +1058,9 @@ function renderModeratorDashboard() {
   // 1. Botão de Inscrições
   const inscBtn = document.getElementById('toggle-inscricoes-btn');
   if (inscBtn) {
-    inscBtn.textContent = appState.inscricoesAbertas ? '🟢 Inscrições Abertas' : '⏸️ Inscrições Fechadas';
+    inscBtn.innerHTML = appState.inscricoesAbertas
+      ? `${ICONS.dotOpen} Inscrições Abertas`
+      : `${ICONS.pause} Inscrições Fechadas`;
     inscBtn.className = appState.inscricoesAbertas ? 'btn btn-secondary btn-sm' : 'btn btn-amber btn-sm';
   }
 
@@ -1075,7 +1091,7 @@ function renderModeratorDashboard() {
         <div class="stage-body">
           <div>
             <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
-              <span class="badge ${badgeCls}">🎤 A falar agora · ${tipoLabel}</span>
+              <span class="badge ${badgeCls}">${a.tipo === 'replica' ? ICONS.reply : ICONS.mic} A falar agora · ${tipoLabel}</span>
               ${a.pausado ? '<span class="badge badge-neutral">Em pausa</span>' : ''}
             </div>
             <h2 class="stage-speaker-name">${escapeHtml(a.nome)}</h2>
@@ -1088,12 +1104,12 @@ function renderModeratorDashboard() {
         </div>
         <div class="stage-controls">
           <button type="button" id="btn-timer-pause" class="btn btn-secondary btn-sm">
-            ${a.pausado ? '▶ Retomar' : '⏸ Pausar'}
+            ${a.pausado ? `${ICONS.play} Retomar` : `${ICONS.pause} Pausar`}
           </button>
           <button type="button" id="btn-timer-plus30" class="btn btn-secondary btn-sm">+30s</button>
-          <button type="button" id="btn-timer-reset" class="btn btn-ghost btn-sm">↺ Reiniciar</button>
+          <button type="button" id="btn-timer-reset" class="btn btn-ghost btn-sm">${ICONS.reset} Reiniciar</button>
           <button type="button" id="btn-finish-speech" class="btn btn-primary btn-sm" style="margin-left:auto;">
-            ✓ Concluir Fala
+            ${ICONS.check} Concluir Fala
           </button>
         </div>
       `;
@@ -1122,10 +1138,10 @@ function renderModeratorDashboard() {
           </div>
           <div class="toolbar-group">
             <button type="button" id="btn-call-next-rep" class="btn btn-amber btn-sm" ${nextRep ? '' : 'disabled'}>
-              💬 Próxima Réplica${nextRep ? `: ${escapeHtml(nextRep.nome)}` : ''}
+              ${ICONS.reply} Próxima Réplica${nextRep ? `: ${escapeHtml(nextRep.nome)}` : ''}
             </button>
             <button type="button" id="btn-call-next-int" class="btn btn-primary btn-sm" ${nextInt ? '' : 'disabled'}>
-              🎙️ Próxima Intervenção${nextInt ? `: ${escapeHtml(nextInt.nome)}` : ''}
+              ${ICONS.mic} Próxima Intervenção${nextInt ? `: ${escapeHtml(nextInt.nome)}` : ''}
             </button>
           </div>
         </div>
@@ -1173,8 +1189,8 @@ function renderModeratorDashboard() {
                     <button type="button" class="btn ${isReplica ? 'btn-amber' : 'btn-primary'} btn-sm" data-activate-id="${escapeHtml(p.id)}">
                       Dar Palavra
                     </button>
-                    <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-id="${escapeHtml(p.id)}" data-delete-name="${escapeHtml(p.nome)}" title="Remover sem ativar">
-                      ✕
+                    <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-id="${escapeHtml(p.id)}" data-delete-name="${escapeHtml(p.nome)}" title="Remover sem ativar" aria-label="Remover ${escapeHtml(p.nome)}">
+                      ${ICONS.x}
                     </button>
                   </div>
                 </article>
@@ -1187,8 +1203,8 @@ function renderModeratorDashboard() {
 
   if (listasDiv) {
     listasDiv.innerHTML =
-      renderFila('🎙️ Intervenções', intervencoes, false) +
-      renderFila('💬 Réplicas', replicas, true);
+      renderFila(`${ICONS.mic} Intervenções`, intervencoes, false) +
+      renderFila(`${ICONS.reply} Réplicas`, replicas, true);
 
     listasDiv.querySelectorAll('[data-activate-id]').forEach(btn => {
       btn.addEventListener('click', () => {

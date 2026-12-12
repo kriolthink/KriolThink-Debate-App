@@ -78,6 +78,28 @@ body {
   padding-bottom: 3rem;
 }
 
+/* Ícones SVG harmoniosos */
+.icon {
+  width: 1.05em;
+  height: 1.05em;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: -0.15em;
+}
+
+.icon-lg {
+  width: 1.25em;
+  height: 1.25em;
+}
+
+.status-dot-open {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--kt-green);
+  flex-shrink: 0;
+}
+
 /* Utilitário de acessibilidade */
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
@@ -610,6 +632,9 @@ input[type="number"]:focus {
 .type-card strong {
   font-size: 0.96rem;
   color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .type-card span {
@@ -704,6 +729,12 @@ input[type="number"]:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.public-queue-box h3 > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .public-queue-list {

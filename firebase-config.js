@@ -5,15 +5,18 @@
  * pela configuração do seu projeto Firebase.
  *
  * Nota: A apiKey do Firebase Web é pública por design — a segurança real é garantida
- * pelo Firebase Auth + Regras em firebase/database.rules.json.
+ * pelo Firebase Auth (Conta Google) + Regras em firebase/database.rules.json.
  */
 
 window.KRIOLTHINK_FIREBASE = {
   // Mude para true assim que colar a configuração abaixo
   enabled: false,
 
-  // Email fixo usado internamente para o login do moderador (1 único campo de senha no ecrã)
-  moderatorEmail: 'moderador@kriolthink.app',
+  // Lista de emails Google autorizados a entrar no Painel do Moderador
+  // (Adicione o(s) mesmo(s) email(s) também em firebase/database.rules.json)
+  authorizedEmails: [
+    'SEU_EMAIL@gmail.com'
+  ],
 
   // Cole aqui o objeto firebaseConfig gerado na Consola do Firebase
   config: {

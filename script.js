@@ -663,8 +663,18 @@ function isProjectionPage() {
   return Boolean(document.getElementById('projecao-interface'));
 }
 
+function isAuthorizedModeratorEmail(email) {
+  const list = window.KRIOLTHINK_FIREBASE?.authorizedEmails;
+  if (!Array.isArray(list) || list.length === 0) return true;
+  const cleaned = list.map(e => String(e || '').trim().toLowerCase()).filter(e => e && !e.includes('seu_email'));
+  if (cleaned.length === 0) return true;
+  return cleaned.includes(String(email || '').trim().toLowerCase());
+}
+
 function isModeratorLoggedIn() {
-  if (isFirebaseEnabled()) return Boolean(fb.currentUser);
+  if (isFirebaseEnabled()) {
+    return Boolean(fb.currentUser && isAuthorizedModeratorEmail(fb.currentUser.email));
+  }
   return sessionStorage.getItem('kt_mod_auth') === 'true';
 }
 
@@ -1016,6 +1026,48 @@ function initModeratorPage() {
     startPollingAndTicks();
   };
 
+  const googleBox = document.getElementById('google-login-box');
+  const googleBtn = document.getElementById('google-login-btn');
+  const loginSubtitle = document.getElementById('login-subtitle');
+
+  if (isFirebaseEnabled() && googleBox && googleBtn) {
+    loginForm.hidden = true;
+    googleBox.hidden = false;
+    if (loginSubtitle) {
+      loginSubtitle.textContent = 'Entre com a sua conta Google autorizada para gerir o debate em tempo real.';
+    }
+
+    googleBtn.addEventListener('click', async () => {
+      erroEl.textContent = '';
+      googleBtn.disabled = true;
+      try {
+        const ctx = await ensureFirebase();
+        const provider = new ctx.api.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const result = await ctx.api.signInWithPopup(ctx.auth, provider);
+        const user = result.user;
+        if (!isAuthorizedModeratorEmail(user?.email)) {
+          await ctx.api.signOut(ctx.auth);
+          fb.currentUser = null;
+          erroEl.textContent = `A conta ${user?.email || ''} não tem permissão de moderador.`;
+          return;
+        }
+        fb.currentUser = user;
+        enterDashboard();
+      } catch (err) {
+        if (err?.code === 'auth/popup-closed-by-user') {
+          erroEl.textContent = 'Login cancelado.';
+        } else if (err?.code === 'auth/unauthorized-domain') {
+          erroEl.textContent = 'Domínio não autorizado no Firebase Auth (adicione kriolthink.github.io nas Definições).';
+        } else {
+          erroEl.textContent = 'Não foi possível entrar com a conta Google. Tente novamente.';
+        }
+      } finally {
+        googleBtn.disabled = false;
+      }
+    });
+  }
+
   loginForm.addEventListener('submit', async e => {
     e.preventDefault();
     const senha = senhaInput.value.trim();
@@ -1030,35 +1082,23 @@ function initModeratorPage() {
     loginBtn.textContent = 'A verificar…';
 
     try {
-      if (isFirebaseEnabled()) {
-        const ctx = await ensureFirebase();
-        const email = window.KRIOLTHINK_FIREBASE.moderatorEmail || 'moderador@kriolthink.app';
-        await ctx.api.signInWithEmailAndPassword(ctx.auth, email, senha);
-        fb.currentUser = ctx.auth.currentUser;
+      const res = await apiRequest({ action: 'verifyAuth', senha });
+      // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
+      const authorized = (typeof res?.ok === 'boolean')
+        ? res.ok
+        : (senha === LEGACY_FALLBACK_PASSWORD);
+
+      if (authorized) {
+        sessionStorage.setItem('kt_mod_auth', 'true');
+        sessionStorage.setItem('kt_mod_pass', senha);
         enterDashboard();
       } else {
-        const res = await apiRequest({ action: 'verifyAuth', senha });
-        // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
-        const authorized = (typeof res?.ok === 'boolean')
-          ? res.ok
-          : (senha === LEGACY_FALLBACK_PASSWORD);
-
-        if (authorized) {
-          sessionStorage.setItem('kt_mod_auth', 'true');
-          sessionStorage.setItem('kt_mod_pass', senha);
-          enterDashboard();
-        } else {
-          erroEl.textContent = 'Senha incorreta. Tente novamente.';
-          senhaInput.value = '';
-          senhaInput.focus();
-        }
-      }
-    } catch (err) {
-      if (isFirebaseEnabled()) {
-        erroEl.textContent = 'Senha incorreta ou utilizador moderador não configurado no Firebase.';
+        erroEl.textContent = 'Senha incorreta. Tente novamente.';
         senhaInput.value = '';
         senhaInput.focus();
-      } else if (senha === LEGACY_FALLBACK_PASSWORD) {
+      }
+    } catch (_) {
+      if (senha === LEGACY_FALLBACK_PASSWORD) {
         sessionStorage.setItem('kt_mod_auth', 'true');
         sessionStorage.setItem('kt_mod_pass', senha);
         enterDashboard();
@@ -1191,15 +1231,19 @@ function initModeratorPage() {
   if (isFirebaseEnabled()) {
     ensureFirebase().then(ctx => {
       if (!ctx) return;
-      ctx.api.onAuthStateChanged(ctx.auth, user => {
-        fb.currentUser = user || null;
-        if (user) {
+      ctx.api.onAuthStateChanged(ctx.auth, async user => {
+        if (user && isAuthorizedModeratorEmail(user.email)) {
+          fb.currentUser = user;
           enterDashboard();
+        } else if (user) {
+          await ctx.api.signOut(ctx.auth).catch(() => {});
+          fb.currentUser = null;
+          erroEl.textContent = `A conta ${user.email || ''} não tem permissão de moderador.`;
         } else {
-          senhaInput.focus();
+          fb.currentUser = null;
         }
       });
-    }).catch(() => senhaInput.focus());
+    }).catch(() => {});
   } else if (isModeratorLoggedIn()) {
     enterDashboard();
   } else {

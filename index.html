@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 
   <meta property="og:title" content="Kriol Think — Gestão de Debates">
   <meta property="og:description" content="Ferramenta em tempo real para gestão de filas de intervenção e réplica em debates do Kriol Think.">
@@ -52,6 +52,20 @@
   </header>
 
   <main id="participante-interface" class="app-main">
+    <!-- Cartão de Encerramento / Formulário de Feedback -->
+    <section id="participant-feedback-card" class="card stage-card is-my-turn" hidden aria-live="polite">
+      <div class="stage-body">
+        <div>
+          <span class="badge badge-success">Fim do Debate · Feedback</span>
+          <h2 id="participant-feedback-title" class="stage-speaker-name" style="font-size: 1.25rem; margin-top: 0.4rem;">Obrigado por participar!</h2>
+          <p class="stage-meta">Partilhe a sua opinião e sugestões no formulário de satisfação.</p>
+        </div>
+        <a id="participant-feedback-link" href="#" target="_blank" rel="noopener" class="btn btn-primary">
+          Responder ao Formulário
+        </a>
+      </div>
+    </section>
+
     <!-- Palco: Quem está a falar agora -->
     <section id="participant-stage" class="card stage-card" hidden aria-live="polite">
       <div class="stage-body">
@@ -193,7 +207,7 @@
   <div id="toast-region" class="toast-region" role="region" aria-label="Notificações"></div>
   <div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
 
-  <script src="firebase-config.js?v=12"></script>
-  <script src="script.js?v=12"></script>
+  <script src="firebase-config.js?v=13"></script>
+  <script src="script.js?v=13"></script>
 </body>
 </html>

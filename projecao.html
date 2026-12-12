@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body class="page-projection">
   <!-- Controlos flutuantes discretos (desaparecem automaticamente com rato parado) -->
@@ -97,6 +97,23 @@
           </div>
         </div>
       </div>
+      <!-- Estado Encerramento: QR Code do Formulário de Satisfação/Sugestões -->
+      <div id="proj-feedback-view" class="proj-feedback-view" hidden>
+        <span class="logo-wrap proj-logo-hero">
+          <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+        </span>
+        <p id="proj-feedback-topic" class="proj-tagline" hidden></p>
+        <h1 id="proj-feedback-title" class="proj-feedback-title">Obrigado por participar! Deixe o seu feedback</h1>
+
+        <div class="proj-feedback-card">
+          <div id="proj-feedback-qr" class="proj-qr-svg proj-qr-svg-xl" aria-label="QR Code do formulário de satisfação"></div>
+          <div class="proj-idle-qr-copy">
+            <h2>Formulário de Satisfação &amp; Sugestões</h2>
+            <p class="proj-feedback-hint">Aponte a câmara do seu telemóvel para o QR Code e ajude-nos a melhorar os próximos debates.</p>
+            <p id="proj-feedback-url" class="proj-url-text"></p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Coluna Lateral (30%): Próximos da Fila + QR Compacto -->
@@ -136,7 +153,7 @@
     </aside>
   </main>
 
-  <script src="firebase-config.js?v=12"></script>
-  <script src="script.js?v=12"></script>
+  <script src="firebase-config.js?v=13"></script>
+  <script src="script.js?v=13"></script>
 </body>
 </html>

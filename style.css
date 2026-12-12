@@ -565,7 +565,8 @@ body {
 
 input[type="text"],
 input[type="password"],
-input[type="number"] {
+input[type="number"],
+input[type="url"] {
   width: 100%;
   padding: 0.72rem 0.9rem;
   font-family: inherit;
@@ -579,7 +580,8 @@ input[type="number"] {
 
 input[type="text"]:focus,
 input[type="password"]:focus,
-input[type="number"]:focus {
+input[type="number"]:focus,
+input[type="url"]:focus {
   outline: none;
   border-color: var(--kt-blue);
   background: var(--bg-surface);
@@ -1715,4 +1717,59 @@ body.page-projection.controls-hidden .proj-controls {
 .proj-side-qr-text span {
   font-size: 0.8rem;
   color: var(--text-secondary);
+}
+
+/* Modo Encerramento / QR de Feedback em Ecrã Cheio */
+.proj-layout.is-feedback-mode {
+  grid-template-columns: 1fr;
+}
+
+.proj-layout.is-feedback-mode .proj-sidebar {
+  display: none;
+}
+
+.proj-feedback-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1.25rem;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.proj-feedback-title {
+  margin: 0;
+  font-size: clamp(1.8rem, 3.8vw, 3.1rem);
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: var(--text-primary);
+}
+
+.proj-feedback-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.25rem;
+  padding: 2rem 2.5rem;
+  margin-top: 0.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 2px solid color-mix(in srgb, var(--kt-blue) 45%, transparent);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
+  flex-wrap: wrap;
+}
+
+.proj-qr-svg-xl svg {
+  width: clamp(210px, 24vw, 290px);
+  height: clamp(210px, 24vw, 290px);
+}
+
+.proj-feedback-hint {
+  margin: 0 0 0.85rem;
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  color: var(--text-secondary);
+  max-width: 34ch;
 }

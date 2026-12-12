@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 
   <meta property="og:title" content="Kriol Think — Painel do Moderador">
   <meta property="og:description" content="Painel de moderação em tempo real para debates do Kriol Think.">
@@ -93,6 +93,10 @@
               <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
               Projetar
             </a>
+            <button type="button" id="feedback-qr-btn" class="btn btn-secondary btn-sm" title="Projetar QR Code do formulário de satisfação no fim do debate">
+              <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>
+              QR Feedback
+            </button>
             <input type="text" id="debate-tema-input" class="tema-input-inline" placeholder="Tema do debate (opcional)" maxlength="120" aria-label="Tema do debate para a projeção">
             <button type="button" id="toggle-sound-btn" class="btn btn-secondary btn-sm" aria-pressed="true">
               <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
@@ -229,11 +233,32 @@
     </form>
   </dialog>
 
+  <!-- Diálogo Nativo de Formulário de Feedback (Encerramento) -->
+  <dialog id="feedback-dialog" closedby="any" aria-labelledby="feedback-dialog-title">
+    <h1 id="feedback-dialog-title">Projetar Formulário de Feedback</h1>
+    <p>Cole o link do formulário de satisfação/sugestões. O QR Code aparece imediatamente no ecrã de projeção e como botão na página dos participantes.</p>
+    <form id="feedback-form" novalidate>
+      <div class="field">
+        <label for="feedback-url-input">Link do Formulário (Google Forms, Typeform, etc.)</label>
+        <input type="url" id="feedback-url-input" placeholder="https://forms.gle/..." required>
+      </div>
+      <div class="field">
+        <label for="feedback-title-input">Título no Ecrã (opcional)</label>
+        <input type="text" id="feedback-title-input" placeholder="Obrigado por participar! Deixe o seu feedback" maxlength="100">
+      </div>
+      <div class="dialog-actions">
+        <button type="button" id="feedback-stop-btn" class="btn btn-danger-ghost" hidden>Voltar ao Debate</button>
+        <button type="button" id="feedback-cancel-btn" class="btn btn-secondary">Fechar</button>
+        <button type="submit" class="btn btn-primary">Projetar Agora</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Região de Notificações (Toasts) e Anunciador ARIA -->
   <div id="toast-region" class="toast-region" role="region" aria-label="Notificações"></div>
   <div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
 
-  <script src="firebase-config.js?v=12"></script>
-  <script src="script.js?v=12"></script>
+  <script src="firebase-config.js?v=13"></script>
+  <script src="script.js?v=13"></script>
 </body>
 </html>

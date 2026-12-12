@@ -20,6 +20,8 @@ const appState = {
   inscricoesAbertas: true,
   historico: [],
   tema: '',
+  encerramento: null,
+  lastRenderedFeedbackQrUrl: '',
   serverOffsetMs: 0,
   hasLoadedOnce: false,
   knownPedidoIds: new Set(),
@@ -325,7 +327,8 @@ async function subscribeFirebaseDebate() {
       ativo: val.ativo || null,
       inscricoesAbertas: val.inscricoesAbertas !== false,
       historico: Object.values(val.historico || {}),
-      tema: typeof val.tema === 'string' ? val.tema.trim() : ''
+      tema: typeof val.tema === 'string' ? val.tema.trim() : '',
+      encerramento: val.encerramento || null
     });
     setLiveStatus('ok', 'Em direto');
   }, err => {
@@ -352,6 +355,13 @@ function applyDebateState(data) {
   appState.inscricoesAbertas = data.inscricoesAbertas !== false;
   appState.historico = Array.isArray(data.historico) ? data.historico : [];
   appState.tema = String(data.tema || '').trim();
+  appState.encerramento = data.encerramento && data.encerramento.ativo && data.encerramento.url
+    ? {
+        ativo: true,
+        url: String(data.encerramento.url).trim(),
+        titulo: String(data.encerramento.titulo || '').trim()
+      }
+    : null;
 
   // Alerta sonoro para novos pedidos no painel do moderador
   const currentIds = new Set(appState.pedidos.map(p => p.id));
@@ -373,7 +383,8 @@ function applyDebateState(data) {
     ativo: appState.ativo,
     inscricoesAbertas: appState.inscricoesAbertas,
     historico: appState.historico,
-    tema: appState.tema
+    tema: appState.tema,
+    encerramento: appState.encerramento
   });
 
   if (signature !== appState.lastRenderSignature) {
@@ -446,6 +457,16 @@ async function sendAction(params, { successMsg } = {}) {
     } else if (action === 'setTema') {
       const tema = String(params.tema || '').trim().slice(0, 120);
       await set(ref(ctx.db, 'debate/tema'), tema || null);
+    } else if (action === 'setEncerramento') {
+      if (params.ativo && params.url) {
+        await set(ref(ctx.db, 'debate/encerramento'), {
+          ativo: true,
+          url: String(params.url).trim().slice(0, 500),
+          titulo: String(params.titulo || '').trim().slice(0, 100)
+        });
+      } else {
+        await set(ref(ctx.db, 'debate/encerramento'), null);
+      }
     } else {
       throw new Error(`Ação desconhecida: ${action}`);
     }
@@ -624,6 +645,18 @@ function initParticipantPage() {
 }
 
 function renderParticipantView() {
+  const feedbackCard = document.getElementById('participant-feedback-card');
+  if (feedbackCard) {
+    if (appState.encerramento?.ativo && appState.encerramento?.url) {
+      feedbackCard.hidden = false;
+      document.getElementById('participant-feedback-title').textContent =
+        appState.encerramento.titulo || 'Obrigado por participar! Deixe o seu feedback';
+      document.getElementById('participant-feedback-link').href = appState.encerramento.url;
+    } else {
+      feedbackCard.hidden = true;
+    }
+  }
+
   const topicBadge = document.getElementById('participant-topic');
   if (topicBadge) {
     topicBadge.hidden = !appState.tema;
@@ -903,6 +936,54 @@ function initModeratorPage() {
 
   document.getElementById('share-qr-btn').addEventListener('click', openShareQrModal);
 
+  // Modal de Encerramento / QR de Feedback
+  const feedbackDialog = document.getElementById('feedback-dialog');
+  const feedbackForm = document.getElementById('feedback-form');
+  const feedbackUrlInput = document.getElementById('feedback-url-input');
+  const feedbackTitleInput = document.getElementById('feedback-title-input');
+  const feedbackStopBtn = document.getElementById('feedback-stop-btn');
+
+  document.getElementById('feedback-qr-btn')?.addEventListener('click', () => {
+    let savedUrl = '';
+    let savedTitle = '';
+    try {
+      savedUrl = localStorage.getItem('kt_feedback_url') || '';
+      savedTitle = localStorage.getItem('kt_feedback_title') || '';
+    } catch (_) {}
+    feedbackUrlInput.value = appState.encerramento?.url || savedUrl;
+    feedbackTitleInput.value = appState.encerramento?.titulo || savedTitle;
+    feedbackStopBtn.hidden = !appState.encerramento?.ativo;
+    feedbackDialog.showModal();
+  });
+
+  document.getElementById('feedback-cancel-btn')?.addEventListener('click', () => feedbackDialog.close());
+
+  feedbackStopBtn?.addEventListener('click', async () => {
+    const ok = await sendAction({ action: 'setEncerramento', ativo: false }, { successMsg: 'Ecrã de projeção voltou ao debate.' });
+    if (ok) feedbackDialog.close();
+  });
+
+  feedbackForm?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const rawUrl = feedbackUrlInput.value.trim();
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+      showToast('Introduza um link válido a começar por https://', 'warning');
+      feedbackUrlInput.focus();
+      return;
+    }
+    const titulo = feedbackTitleInput.value.trim() || 'Obrigado por participar! Deixe o seu feedback';
+    try {
+      localStorage.setItem('kt_feedback_url', rawUrl);
+      localStorage.setItem('kt_feedback_title', titulo);
+    } catch (_) {}
+
+    const ok = await sendAction(
+      { action: 'setEncerramento', ativo: true, url: rawUrl, titulo },
+      { successMsg: 'QR Code de feedback projetado em tempo real!' }
+    );
+    if (ok) feedbackDialog.close();
+  });
+
   document.getElementById('toggle-sound-btn').addEventListener('click', () => {
     appState.soundEnabled = !appState.soundEnabled;
     try { localStorage.setItem('kt_sound', String(appState.soundEnabled)); } catch (_) {}
@@ -1161,6 +1242,14 @@ function renderModeratorDashboard() {
       ? `${ICONS.pause} Pausar Inscrições`
       : `${ICONS.play} Reabrir Inscrições`;
     inscBtn.className = appState.inscricoesAbertas ? 'btn btn-secondary btn-sm' : 'btn btn-amber btn-sm';
+  }
+
+  // Destaque do botão QR Feedback quando está ativo na projeção
+  const feedbackBtn = document.getElementById('feedback-qr-btn');
+  if (feedbackBtn) {
+    const isFeedbackOn = Boolean(appState.encerramento?.ativo);
+    feedbackBtn.className = isFeedbackOn ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+    feedbackBtn.title = isFeedbackOn ? 'QR de Feedback ativo na projeção (clique para gerir/desativar)' : 'Projetar QR Code do formulário de satisfação no fim do debate';
   }
 
   // Sincronizar campo de tema se não estiver a ser editado
@@ -1612,9 +1701,11 @@ function initProjectionPage() {
 }
 
 function renderProjectionView() {
+  const layout = document.getElementById('projecao-interface');
   const stage = document.getElementById('projection-stage');
   const activeView = document.getElementById('proj-active-view');
   const idleView = document.getElementById('proj-idle-view');
+  const feedbackView = document.getElementById('proj-feedback-view');
   const sideQrCard = document.getElementById('proj-side-qr-card');
 
   // Tema em tempo real (Firebase tem prioridade; fallback para ?tema= no URL)
@@ -1625,6 +1716,38 @@ function renderProjectionView() {
   if (idleTopic) { idleTopic.textContent = activeTema; idleTopic.hidden = !activeTema; }
   if (activeTopic) { activeTopic.textContent = activeTema; activeTopic.hidden = !activeTema; }
   document.title = activeTema ? `${activeTema} — Kriol Think Projeção` : 'Kriol Think — Ecrã de Projeção';
+
+  // Modo Encerramento / QR de Feedback em Ecrã Cheio
+  const isFeedbackMode = Boolean(appState.encerramento?.ativo && appState.encerramento?.url);
+  if (layout) layout.classList.toggle('is-feedback-mode', isFeedbackMode);
+
+  if (isFeedbackMode && feedbackView) {
+    stage.classList.remove('is-warning', 'is-urgent', 'is-overtime');
+    activeView.hidden = true;
+    idleView.hidden = true;
+    feedbackView.hidden = false;
+
+    const fbTopic = document.getElementById('proj-feedback-topic');
+    if (fbTopic) { fbTopic.textContent = activeTema; fbTopic.hidden = !activeTema; }
+    document.getElementById('proj-feedback-title').textContent =
+      appState.encerramento.titulo || 'Obrigado por participar! Deixe o seu feedback';
+    document.getElementById('proj-feedback-url').textContent =
+      appState.encerramento.url.replace(/^https?:\/\//i, '');
+
+    if (appState.lastRenderedFeedbackQrUrl !== appState.encerramento.url) {
+      appState.lastRenderedFeedbackQrUrl = appState.encerramento.url;
+      loadQrLibrary().then(qrFactory => {
+        const qr = qrFactory(0, 'M');
+        qr.addData(appState.encerramento.url);
+        qr.make();
+        const box = document.getElementById('proj-feedback-qr');
+        if (box) box.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  if (feedbackView) feedbackView.hidden = true;
 
   if (appState.ativo) {
     const a = appState.ativo;

@@ -1,48 +1,185 @@
 <!DOCTYPE html>
 <html lang="pt">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kriol Think - Pedido de Palavra</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <title>Kriol Think — Pedido de Palavra</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
 
-    <meta property="og:title" content="Kriol Think - Gestão de Debates" />
-    <meta property="og:description" content="Ferramenta em tempo real para gestão de filas de intervenção e réplica em debates do Kriol Think." />
-    <meta property="og:image" content="kt_logo.png" /> 
-    <meta property="og:url" content="https://kriolthink.github.io/KriolThink-Debate-App/index.html" />
-    <meta property="og:type" content="website" />
+  <meta property="og:title" content="Kriol Think — Gestão de Debates">
+  <meta property="og:description" content="Ferramenta em tempo real para gestão de filas de intervenção e réplica em debates do Kriol Think.">
+  <meta property="og:image" content="kt_logo.png">
+  <meta property="og:url" content="https://kriolthink.github.io/KriolThink-Debate-App/index.html">
+  <meta property="og:type" content="website">
 </head>
-<body>
-
-    <div class="logo-container">
-        <img src="kt_logo.png" alt="Logótipo Kriol Think" class="logo-imagem">
+<body class="page-participant">
+  <header class="app-header">
+    <div class="header-inner">
+      <a href="index.html" class="brand-link" aria-label="Kriol Think — Pedido de Palavra">
+        <span class="logo-wrap">
+          <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+        </span>
+      </a>
+      <div class="header-actions">
+        <span id="live-indicator" class="live-pill" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-indicator-text">A ligar…</span>
+        </span>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Alternar tema claro ou escuro" title="Alternar tema">
+          <span class="icon-moon" aria-hidden="true">🌙</span>
+          <span class="icon-sun" aria-hidden="true">☀️</span>
+          <span class="visually-hidden">Alternar tema</span>
+        </button>
+      </div>
     </div>
-    <div id="participante-interface" class="interface-ativa">
-        <h2>🙋🏾‍♀️🙋🏿‍♂️ Pedido de Palavra</h2>
-        <p>Preencha o seu nome e escolha o tipo de pedido:</p>
+  </header>
 
-        <label for="nome-participante">O Seu Nome:</label>
-        <input type="text" id="nome-participante" placeholder="Ex: Maria Pires" required>
+  <main id="participante-interface" class="app-main">
+    <!-- Palco: Quem está a falar agora -->
+    <section id="participant-stage" class="card stage-card" hidden aria-live="polite">
+      <div class="stage-body">
+        <div>
+          <span id="stage-badge" class="badge badge-intervencao">A falar agora</span>
+          <h2 id="stage-speaker-name" class="stage-speaker-name"></h2>
+          <p id="stage-speaker-meta" class="stage-meta"></p>
+        </div>
+        <div id="stage-timer-display" class="timer-display" aria-label="Tempo restante"></div>
+      </div>
+      <div class="timer-progress-track" aria-hidden="true">
+        <div id="stage-timer-bar" class="timer-progress-bar" style="width: 100%"></div>
+      </div>
+    </section>
 
-        <label for="referencia-participante">Referência (Se for Réplica, a quem responde):</label>
-        <input type="text" id="referencia-participante" placeholder="Ex: Ao João ou Tópico X (Vazio se for Intervenção)">
-        
-        <div class="botoes-pedido">
-            <button onclick="fazerPedido('intervencao')">Intervenção</button>
-            <button onclick="fazerPedido('replica')">Réplica</button>
+    <!-- Os Meus Pedidos Ativos -->
+    <section id="my-requests-card" class="card" hidden aria-live="polite">
+      <div class="card-header">
+        <h2 class="card-title">Os Meus Pedidos <span id="my-requests-count" class="badge badge-intervencao">0</span></h2>
+      </div>
+      <div id="status-participante" class="my-requests-list"></div>
+    </section>
+
+    <!-- Formulário de Pedido de Palavra -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h1 class="card-title" style="font-size: 1.25rem;">Pedido de Palavra</h1>
+          <p class="card-subtitle">Indique o seu nome e escolha se quer fazer uma intervenção ou réplica.</p>
+        </div>
+      </div>
+
+      <div id="inscricoes-fechadas-banner" class="banner-closed" hidden role="status">
+        <span aria-hidden="true">⏸️</span>
+        <div>
+          <strong>Inscrições temporariamente fechadas</strong>
+          <div>O moderador pausou novos pedidos de palavra neste momento.</div>
+        </div>
+      </div>
+
+      <form id="pedido-form" novalidate>
+        <div class="field">
+          <label for="nome-participante">O Seu Nome</label>
+          <span id="nome-hint" class="field-hint">Fica guardado neste dispositivo durante o debate.</span>
+          <input
+            type="text"
+            id="nome-participante"
+            name="nome"
+            placeholder="Ex: Maria Pires"
+            autocomplete="name"
+            required
+            maxlength="80"
+            aria-describedby="nome-hint"
+            data-error="nome-error"
+          >
+          <div id="nome-error" class="error-msg">Por favor, introduza o seu nome.</div>
         </div>
 
-        <div id="status-participante">Pronto para fazer um novo pedido.</div>
+        <fieldset class="type-selector">
+          <legend>Tipo de Pedido</legend>
+          <div class="type-option">
+            <input type="radio" id="tipo-intervencao" name="tipo" value="intervencao" checked>
+            <label for="tipo-intervencao" class="type-card">
+              <strong>🎙️ Intervenção</strong>
+              <span>Novo ponto ou reflexão no debate</span>
+            </label>
+          </div>
+          <div class="type-option">
+            <input type="radio" id="tipo-replica" name="tipo" value="replica">
+            <label for="tipo-replica" class="type-card">
+              <strong>💬 Réplica</strong>
+              <span>Resposta direta a alguém ou tópico</span>
+            </label>
+          </div>
+        </fieldset>
 
-        <button id="cancelar-btn" style="display:none;" onclick="cancelarPedido()">Cancelar Meu Pedido</button>
-
-        <div style="margin-top: 15px;">
-            <button onclick="forcarAtualizacaoLista()" style="background-color: #6c757d;">
-                🔄 Atualizar Lista Manualmente
-            </button>
+        <div id="referencia-field" class="field" hidden>
+          <label for="referencia-participante">A quem ou a que tópico responde?</label>
+          <span id="ref-hint" class="field-hint">Obrigatório para pedidos de réplica.</span>
+          <input
+            type="text"
+            id="referencia-participante"
+            name="referencia"
+            placeholder="Ex: Ao João ou sobre educação"
+            maxlength="100"
+            aria-describedby="ref-hint"
+            data-error="ref-error"
+          >
+          <div id="ref-error" class="error-msg">Por favor, indique a quem ou a que tópico está a responder.</div>
         </div>
-    </div>
 
-    <script src="script.js"></script>
+        <button type="submit" id="submit-pedido-btn" class="btn btn-primary btn-lg">
+          Pedir Intervenção
+        </button>
+      </form>
+    </section>
+
+    <!-- Fila Pública em Tempo Real -->
+    <section class="card" aria-labelledby="public-queue-title">
+      <div class="card-header">
+        <div>
+          <h2 id="public-queue-title" class="card-title">Fila do Debate</h2>
+          <p class="card-subtitle">Ordem atual em tempo real</p>
+        </div>
+        <button type="button" id="refresh-btn" class="btn btn-secondary btn-sm">
+          ↻ Atualizar
+        </button>
+      </div>
+
+      <div id="public-queue-container" class="queue-columns-public">
+        <div class="empty-state">A carregar fila…</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    Kriol Think — <em>Dibati Livri, Konsénsia Fórti</em> · <a href="moderador.html">Área do Moderador</a>
+  </footer>
+
+  <!-- Diálogo Nativo de Confirmação -->
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-dialog-title">
+    <h1 id="confirm-dialog-title">Confirmar ação</h1>
+    <p id="confirm-dialog-message"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Voltar</button>
+      <button type="submit" value="confirm" id="confirm-dialog-ok" class="btn btn-danger">Confirmar</button>
+    </form>
+  </dialog>
+
+  <!-- Região de Notificações (Toasts) e Anunciador ARIA -->
+  <div id="toast-region" class="toast-region" role="region" aria-label="Notificações"></div>
+  <div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script src="script.js"></script>
 </body>
 </html>

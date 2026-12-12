@@ -1,54 +1,185 @@
 <!DOCTYPE html>
 <html lang="pt">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kriol Think - PAINEL DO MODERADOR</title>
-    <link rel="stylesheet" href="style.css">
-    <style>
-        /* CSS específico para o moderador para centralizar a interface */
-        #moderador-interface {
-            display: block !important; /* Força a interface a ser visível */
-            max-width: 900px;
-        }
-    </style>
-    <meta property="og:title" content="Kriol Think - PAINEL DO MODERADOR" />
-    <meta property="og:description" content="Ferramenta em tempo real para gestão de filas de intervenção e réplica em debates do Kriol Think." />
-    <meta property="og:image" content="kt_logo.png" /> 
-    <meta property="og:url" content="https://kriolthink.github.io/KriolThink-Debate-App/index.html" />
-    <meta property="og:type" content="website" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('color-scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <title>Kriol Think — Painel do Moderador</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+
+  <meta property="og:title" content="Kriol Think — Painel do Moderador">
+  <meta property="og:description" content="Painel de moderação em tempo real para debates do Kriol Think.">
+  <meta property="og:image" content="kt_logo.png">
+  <meta property="og:url" content="https://kriolthink.github.io/KriolThink-Debate-App/moderador.html">
+  <meta property="og:type" content="website">
 </head>
-<body>
-
-    <div class="logo-container">
-        <img src="kt_logo.png" alt="Logótipo Kriol Think" class="logo-imagem">
+<body class="page-moderator">
+  <header class="app-header">
+    <div class="header-inner">
+      <a href="moderador.html" class="brand-link" aria-label="Kriol Think — Painel do Moderador">
+        <span class="logo-wrap">
+          <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+        </span>
+        <span class="badge badge-intervencao">Moderador</span>
+      </a>
+      <div class="header-actions">
+        <span id="live-indicator" class="live-pill" hidden aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-indicator-text">Em direto</span>
+        </span>
+        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Alternar tema claro ou escuro" title="Alternar tema">
+          <span class="icon-moon" aria-hidden="true">🌙</span>
+          <span class="icon-sun" aria-hidden="true">☀️</span>
+          <span class="visually-hidden">Alternar tema</span>
+        </button>
+      </div>
     </div>
+  </header>
 
-    <div id="moderador-interface">
-        
-        <div id="login-screen">
-            <h2>🔒 Acesso Restrito</h2>
-            <p>Por favor, insira a senha do Moderador para aceder ao painel:</p>
-            <input type="password" id="senha-input" placeholder="Senha">
-            <button onclick="verificarSenha()">Entrar</button>
-            <p id="mensagem-erro" style="color: red; margin-top: 10px;"></p>
+  <main id="moderador-interface" class="app-main">
+    <!-- Ecrã de Login -->
+    <section id="login-screen" class="card login-card">
+      <h1 class="card-title" style="font-size: 1.25rem; margin-bottom: 0.35rem;">🔒 Acesso do Moderador</h1>
+      <p class="card-subtitle" style="margin-bottom: 1.25rem;">Introduza a senha para gerir o debate em tempo real.</p>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="senha-input">Senha</label>
+          <input
+            type="password"
+            id="senha-input"
+            name="senha"
+            placeholder="Introduza a senha"
+            autocomplete="current-password"
+            required
+          >
         </div>
+        <p id="mensagem-erro" class="error-msg" style="display: block; margin-top: -0.5rem; margin-bottom: 0.9rem;" role="alert"></p>
+        <button type="submit" id="login-submit-btn" class="btn btn-primary btn-lg">Entrar no Painel</button>
+      </form>
+    </section>
 
-        <div id="painel-conteudo" style="display:none;">
-            <h2>🎙️ Painel do Moderador 🔒</h2>
-            <p>Utilize este painel para monitorizar e gerir os pedidos de palavra.</p>
-            
-            <div id="listas-moderador">
-                <p>A carregar pedidos...</p>
+    <!-- Painel Principal -->
+    <div id="painel-conteudo" hidden style="display: none; flex-direction: column; gap: 1rem;">
+      <!-- Barra de Comandos -->
+      <section class="card">
+        <div class="moderator-toolbar">
+          <div class="toolbar-group">
+            <button type="button" id="toggle-inscricoes-btn" class="btn btn-secondary btn-sm">
+              🟢 Inscrições Abertas
+            </button>
+            <button type="button" id="share-qr-btn" class="btn btn-secondary btn-sm">
+              📱 Partilhar / QR Code
+            </button>
+            <button type="button" id="toggle-sound-btn" class="btn btn-secondary btn-sm" aria-pressed="true">
+              🔔 Som: Ligado
+            </button>
+          </div>
+
+          <div class="toolbar-group">
+            <div class="timer-settings" title="Duração predefinida das falas em minutos">
+              <label for="duracao-intervencao">Interv. (min):</label>
+              <input type="number" id="duracao-intervencao" min="0.5" max="30" step="0.5" value="3">
+              <label for="duracao-replica">Répl. (min):</label>
+              <input type="number" id="duracao-replica" min="0.5" max="15" step="0.5" value="1">
             </div>
-            
-            <p style="margin-top: 20px; font-size: 0.9em;">
-                 <a href="index.html">Voltar para a Página de Pedidos (Participante)</a> | 
-                 <button onclick="logoutModerador()" style="background-color: #dc3545;">Terminar Sessão</button>
-            </p>
+            <button type="button" id="logout-btn" class="btn btn-danger-ghost btn-sm">
+              Terminar Sessão
+            </button>
+          </div>
         </div>
-    </div>
+      </section>
 
-    <script src="script.js"></script> 
+      <!-- Palco: A Falar Agora + Cronómetro -->
+      <section id="moderator-stage" class="card stage-card" aria-live="polite">
+        <div id="moderator-stage-content"></div>
+      </section>
+
+      <!-- Filas de Pedidos -->
+      <section aria-labelledby="queues-heading">
+        <div class="card-header" style="margin-bottom: 0.75rem;">
+          <h2 id="queues-heading" class="card-title">
+            Filas de Pedidos <span id="total-pending-badge" class="badge badge-neutral">0 pendentes</span>
+          </h2>
+          <div class="toolbar-group">
+            <button type="button" id="mod-refresh-btn" class="btn btn-secondary btn-sm">↻ Atualizar</button>
+            <button type="button" id="clear-queue-btn" class="btn btn-danger-ghost btn-sm">🗑️ Limpar Fila</button>
+          </div>
+        </div>
+
+        <div id="listas-moderador" class="moderator-queues">
+          <div class="empty-state">A carregar pedidos…</div>
+        </div>
+      </section>
+
+      <!-- Histórico e Resumo do Debate -->
+      <section class="card">
+        <details id="history-details">
+          <summary class="card-header" style="cursor: pointer; margin-bottom: 0; list-style: none;">
+            <h2 class="card-title">📊 Histórico &amp; Resumo do Debate <span id="history-total-badge" class="badge badge-neutral">0 falas</span></h2>
+            <span class="btn btn-ghost btn-sm" aria-hidden="true">Mostrar / Ocultar</span>
+          </summary>
+
+          <div style="margin-top: 1rem;">
+            <div id="history-stats" class="history-summary-grid"></div>
+            <div id="history-table-wrap"></div>
+            <div style="margin-top: 1rem; display: flex; justify-content: flex-end;">
+              <button type="button" id="clear-history-btn" class="btn btn-danger-ghost btn-sm">
+                Reiniciar Histórico
+              </button>
+            </div>
+          </div>
+        </details>
+      </section>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    Kriol Think — <em>Dibati Livri, Konsénsia Fórti</em> · <a href="index.html">Página dos Participantes</a>
+  </footer>
+
+  <!-- Diálogo Nativo de Confirmação -->
+  <dialog id="confirm-dialog" closedby="any" aria-labelledby="confirm-dialog-title">
+    <h1 id="confirm-dialog-title">Confirmar ação</h1>
+    <p id="confirm-dialog-message"></p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Voltar</button>
+      <button type="submit" value="confirm" id="confirm-dialog-ok" class="btn btn-danger">Confirmar</button>
+    </form>
+  </dialog>
+
+  <!-- Diálogo Nativo de Partilha / QR Code -->
+  <dialog id="qr-dialog" closedby="any" aria-labelledby="qr-dialog-title">
+    <h1 id="qr-dialog-title">Partilhar com Participantes</h1>
+    <p>Projete este QR Code na sala ou copie o link para o chat do debate online.</p>
+    <div id="qr-code-box" class="qr-box">
+      <span style="color: #475569; font-size: 0.85rem;">A gerar QR Code…</span>
+    </div>
+    <div class="qr-url-row">
+      <label for="share-url-input" class="visually-hidden">Link da página de participantes</label>
+      <input type="text" id="share-url-input" readonly>
+      <button type="button" id="copy-link-btn" class="btn btn-primary btn-sm">Copiar</button>
+    </div>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="close" class="btn btn-secondary" autofocus>Fechar</button>
+    </form>
+  </dialog>
+
+  <!-- Região de Notificações (Toasts) e Anunciador ARIA -->
+  <div id="toast-region" class="toast-region" role="region" aria-label="Notificações"></div>
+  <div id="aria-announcer" class="visually-hidden" aria-live="polite"></div>
+
+  <script src="script.js"></script>
 </body>
 </html>

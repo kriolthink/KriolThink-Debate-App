@@ -1,514 +1,1289 @@
-// =======================================================
-// VARIÁVEIS GLOBAIS E CONFIGURAÇÃO
-// =======================================================
-// !!! SUBSTITUIR ESTE URL PELO SEU NOVO URL DA WEB APP DO GOOGLE APPS SCRIPT !!!
-const API_URL = 'https://script.google.com/macros/s/AKfycbwSLy6GarpYk47D38XPr1n6x5XZV1WUHWpWNFKbR06sb1s-PxaAAVht98Mmo-ISzXHg_Q/exec'; 
+// ============================================================================
+// Kriol Think — Gestão de Debates (Frontend Logic)
+// ============================================================================
 
-let meuPedidoId = sessionStorage.getItem('kriolthink_pedido_id') || null;
-let meuNomeParticipante = sessionStorage.getItem('kriolthink_nome') || null; // NOVO: Armazenar o nome
-let filaDePedidos = [];
+const API_URL = 'https://script.google.com/macros/s/AKfycbwSLy6GarpYk47D38XPr1n6x5XZV1WUHWpWNFKbR06sb1s-PxaAAVht98Mmo-ISzXHg_Q/exec';
 
-const SENHA_MODERADOR = "kt2025";
+// shortcut: fallback password only for legacy Apps Script deployments before Code.gs update; remove once Code.gs is deployed
+const LEGACY_FALLBACK_PASSWORD = 'kt2025';
+const POLL_INTERVAL_MS = 5000;
 
+const appState = {
+  pedidos: [],
+  ativo: null,
+  inscricoesAbertas: true,
+  historico: [],
+  serverOffsetMs: 0,
+  isLegacyBackend: false,
+  isFetching: false,
+  hasLoadedOnce: false,
+  knownPedidoIds: new Set(),
+  overtimeBeepedForId: null,
+  soundEnabled: true,
+  pollTimer: null,
+  tickTimer: null
+};
 
-// =======================================================
-// FUNÇÕES DE COMUNICAÇÃO (JSONP)
-// =======================================================
+let jsonpSeq = 0;
 
-/**
- * Função de callback global para receber os dados de Leitura (GET).
- * O Google Apps Script irá chamar esta função.
- * @param {Array<Object>} data - A lista de pedidos.
- */
-function handlePedidos(data) {
-    // 1. CARREGAR O ID LOCAL NO INÍCIO DO CALLBACK (Garantir que é o valor mais recente)
-    meuPedidoId = sessionStorage.getItem('kriolthink_pedido_id') || null;
-    meuNomeParticipante = sessionStorage.getItem('kriolthink_nome') || null; // <--- Carregar o nome
+// ============================================================================
+// UTILITÁRIOS (SEGURANÇA, TEMPO, SOM, TOASTS, DIÁLOGOS, TEMA)
+// ============================================================================
 
-    // 2. Converte IDs e Timestamps para número
-    filaDePedidos = data.map(p => ({
-        ...p,
-        id: String(p.id),
-        timestamp: p.timestamp ? parseInt(p.timestamp) : 0 
-    }));
-    
-    // 3. Lógica de RASTREIO DO PEDIDO DO PARTICIPANTE
-    if (meuPedidoId && meuNomeParticipante) {
-        // Verifica se O NOME ainda tem QUALQUER pedido pendente na fila
-        const temPedidoPendente = filaDePedidos.some(
-            p => p.nome.trim().toLowerCase() === meuNomeParticipante.trim().toLowerCase()
-        );
-        
-        if (!temPedidoPendente) {
-            // Se NENHUM pedido com este nome estiver na fila, limpa tudo localmente.
-            meuPedidoId = null;
-            meuNomeParticipante = null;
-            sessionStorage.removeItem('kriolthink_pedido_id');
-            sessionStorage.removeItem('kriolthink_nome');
-        } else {
-            // Se ainda houver pedidos, mantemos o ID/Nome para o rastreio
-        }
-    }
-    
-    // 4. Atualiza ambas as interfaces (Agora com filaDePedidos garantidamente atualizada)
-    atualizarInterfaceParticipante();
-    atualizarInterfaceModerador();
-
-    // Remove o elemento script injetado para limpar o DOM
-    const scriptElement = document.getElementById('jsonpScript');
-    if (scriptElement) {
-        scriptElement.remove();
-    }
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-/**
- * Lê a fila de pedidos do Google Sheets usando JSONP.
- */
-function getPedidos() {
-    // O nome da função callback (handlePedidos) tem que estar no URL
-    const url = `${API_URL}?action=getPedidos&callback=handlePedidos`; 
-    
-    // Cria e injeta o elemento script no documento
-    const script = document.createElement('script');
-    script.src = url;
-    script.id = 'jsonpScript';
-    
-    // Anexa o script ao corpo para iniciar o pedido
-    document.body.appendChild(script);
+function normalizeName(name) {
+  return String(name || '').trim().toLowerCase();
 }
 
-// --- FUNÇÃO PARA PROCESSAR RESPOSTA POST (CallBack) ---
-/**
- * Função de callback global para receber a resposta de Escrita/Eliminação (POST).
- * @param {object} response - Objeto de resposta contendo o status.
- */
-function handlePostResponse(response) {
-    if (response.status && response.status.startsWith('Erro')) {
-        console.error("Erro na ação POST:", response.status);
-        alert(`Ocorreu um erro: ${response.status}`);
-    } else {
-        // Se for sucesso, força a atualização da fila para ver a mudança
-        getPedidos(); 
-    }
-    
-    // Remove o script temporário
-    const scriptElement = document.getElementById('postScript');
-    if (scriptElement) {
-        scriptElement.remove();
-    }
+function formatMMSS(totalSeconds) {
+  const neg = totalSeconds < 0;
+  const abs = Math.abs(Math.floor(totalSeconds));
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  return `${neg ? '-' : ''}${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-/**
- * Envia um pedido para o Apps Script (Adicionar/Eliminar) usando GET/JSONP.
- * @param {object} params - Parâmetros para enviar na requisição.
- */
-function enviarAcao(params) {
-    const queryParams = new URLSearchParams(params).toString();
-    
-    // Usamos o método GET/JSONP e enviamos os parâmetros da POST na URL
-    const url = `${API_URL}?${queryParams}&callback=handlePostResponse`; 
-    
-    // Cria e injeta o elemento script no documento
-    const script = document.createElement('script');
-    script.src = url;
-    script.id = 'postScript';
-    
-    // Anexa o script ao corpo para iniciar o pedido
-    document.body.appendChild(script);
+function getRemainingSeconds(ativo) {
+  if (!ativo) return 0;
+  const base = Number(ativo.restanteSegundos ?? ativo.duracaoSegundos ?? 180);
+  if (ativo.pausado) return base;
+  const nowServer = Date.now() + appState.serverOffsetMs;
+  const elapsedSec = Math.floor((nowServer - Number(ativo.inicioFala || nowServer)) / 1000);
+  return base - Math.max(0, elapsedSec);
 }
 
-// =======================================================
-// FUNÇÕES DO PARTICIPANTE (AJUSTADAS PARA JSONP E SEGURANÇA)
-// =======================================================
+function playTone(type) {
+  if (!appState.soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
 
-/**
- * Função para fazer um pedido (Intervenção ou Réplica).
- */
-function fazerPedido(tipo) {
-    const nomeInput = document.getElementById('nome-participante');
-    const nome = nomeInput.value.trim();
-    const referenciaInput = document.getElementById('referencia-participante');
-    let referencia = referenciaInput.value.trim();
-
-    // 1. Validação de nome
-    if (!nome) {
-        alert("Por favor, introduza o seu nome para fazer o pedido.");
-        return;
-    }
-    
-    // 2. Validação de Réplica
-    if (tipo === 'replica' && !referencia) {
-        alert("Por favor, indique a quem está a responder para a réplica.");
-        return; // Sai se a réplica for inválida
-    }
-
-    // 3. Criação e Gravação do NOVO ID e Nome (SÓ SE FOR VÁLIDO)
-    const novoId = Date.now().toString();
-    meuPedidoId = novoId; // Variável global para rastrear o último pedido
-    meuNomeParticipante = nome; // Variável global para rastrear todos os pedidos
-
-    // Gravação imediata na sessão
-    sessionStorage.setItem('kriolthink_pedido_id', novoId);
-    sessionStorage.setItem('kriolthink_nome', nome); 
-
-    // 4. Preparação e Envio
-    const novoPedido = {
-        action: 'addPedido',
-        id: novoId,
-        nome: nome,
-        tipo: tipo,
-        referencia: tipo === 'replica' ? referencia : '',
-        timestamp: Date.now(),
-        hora: new Date().toLocaleTimeString('pt-PT')
+    const beep = (freq, start, duration, gainVal = 0.08) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(gainVal, start);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
     };
 
-    // Envia o pedido (assíncrono). A resposta chamará getPedidos()
-    enviarAcao(novoPedido);
-    
-    // Feedback visual imediato
-    document.getElementById('status-participante').innerHTML = `
-        <h4>⚙️ A Enviar Pedido...</h4>
-        <p>Aguarde um momento enquanto confirmamos a sua posição na fila.</p>
-    `; 
+    if (type === 'new') {
+      beep(660, now, 0.14);
+      beep(880, now + 0.12, 0.18);
+    } else if (type === 'overtime') {
+      beep(520, now, 0.18, 0.1);
+      beep(440, now + 0.22, 0.28, 0.1);
+    }
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch (_) {
+    // Ignora bloqueio de autoplay se o utilizador ainda não interagiu
+  }
 }
 
-/**
- * Função para cancelar um pedido específico pelo seu ID (chamada pelos botões individuais).
- */
-function cancelarPedidoEspecifico(idParaRemover) {
-    if (!idParaRemover) return;
-    
-    const params = {
-        action: 'deletePedido',
-        id: idParaRemover
-    };
-
-    // Envia a ação (assíncrono)
-    enviarAcao(params);
-
-    // Feedback visual imediato
-    document.getElementById('status-participante').innerHTML = `A tentar cancelar o pedido com ID ${idParaRemover}...`;
+function announceSR(message) {
+  if (typeof document.ariaNotify === 'function') {
+    try {
+      document.ariaNotify(message);
+      return;
+    } catch (_) {}
+  }
+  const el = document.getElementById('aria-announcer');
+  if (!el) return;
+  el.textContent = '';
+  setTimeout(() => { el.textContent = message; }, 40);
 }
 
-/**
- * Função para cancelar o pedido. (MANTIDA, mas agora pode ser obsoleta)
- */
-function cancelarPedido() {
-    if (meuPedidoId === null) {
-        document.getElementById('status-participante').innerHTML = "Não tem um pedido pendente para cancelar.";
-        return;
+function showToast(message, variant = 'info', durationMs = 4500) {
+  const region = document.getElementById('toast-region');
+  if (!region) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${variant}`;
+  toast.innerHTML = `
+    <span>${escapeHtml(message)}</span>
+    <button type="button" class="toast-close" aria-label="Fechar notificação">×</button>
+  `;
+
+  let dismissTimer = null;
+  const removeToast = () => {
+    clearTimeout(dismissTimer);
+    toast.remove();
+  };
+
+  toast.querySelector('.toast-close').addEventListener('click', removeToast);
+
+  const scheduleDismiss = () => {
+    clearTimeout(dismissTimer);
+    if (durationMs > 0) {
+      dismissTimer = setTimeout(() => {
+        if (toast.contains(document.activeElement)) return;
+        removeToast();
+      }, durationMs);
     }
-    
-    // Apenas chama a função específica
-    cancelarPedidoEspecifico(meuPedidoId);
+  };
+
+  toast.addEventListener('focusin', () => clearTimeout(dismissTimer));
+  toast.addEventListener('focusout', scheduleDismiss);
+
+  region.appendChild(toast);
+  announceSR(message);
+  scheduleDismiss();
 }
 
-
-
-/**
- * Atualiza o estado visual do participante.
- * INCLUI BLOQUEIO: Só executa se o elemento existir (index.html).
- */
-function atualizarInterfaceParticipante() {
-    const cancelarBtn = document.getElementById('cancelar-btn');
-    const statusDiv = document.getElementById('status-participante');
-    
-    // VERIFICAÇÃO DE SEGURANÇA (Se não for a página do participante, sai)
-    if (!cancelarBtn || !statusDiv) {
-        return; 
-    }
-    
-    // 1. CARREGAR O NOME (Garantir que é o valor mais recente)
-    // Usamos o nome guardado para filtrar todos os pedidos.
-    const nomeParaBuscar = sessionStorage.getItem('kriolthink_nome') || null;
-    
-    // Sai se não houver um nome guardado para rastrear
-    if (!nomeParaBuscar) {
-        cancelarBtn.style.display = 'none';
-        statusDiv.innerHTML = "<h4>✅ Pronto para Fazer Pedido</h4><p>Nenhum pedido pendente.</p>";
-        // Limpar o meuPedidoId e o nome caso tenham ficado "sujos"
-        meuPedidoId = null;
-        sessionStorage.removeItem('kriolthink_pedido_id');
-        return;
-    }
-    
-    // 2. ENCONTRAR TODOS OS PEDIDOS PENDENTES DO PARTICIPANTE
-    const meusPedidos = filaDePedidos
-        // Filtra pelo nome e ordena pelo timestamp para a ordem correta
-        .filter(p => p.nome.trim().toLowerCase() === nomeParaBuscar.trim().toLowerCase()) 
-        .sort((a, b) => a.timestamp - b.timestamp);
-    
-    // 3. Lógica de exibição e rastreamento
-    if (meusPedidos.length > 0) {
-        // Se há pedidos pendentes, mostramos a lista
-        let htmlPedidos = `<h4>⌛ Os Seus Pedidos Pendentes (${meusPedidos.length}):</h4>`;
-        
-        meusPedidos.forEach((pedido, index) => {
-            // Lógica para calcular a posição na fila (mantida, mas aplicada por tipo)
-            const filaDoTipo = filaDePedidos
-                .filter(p => p.tipo === pedido.tipo)
-                .sort((a, b) => a.timestamp - b.timestamp);
-                
-            const posicao = filaDoTipo.findIndex(p => String(p.id) === String(pedido.id)) + 1;
-            const totalNaFila = filaDoTipo.length;
-            
-            // CONSTRUÇÃO DO HTML DA LISTAGEM DE CADA PEDIDO
-            htmlPedidos += `
-                <div class="meu-pedido-item">
-                    <h5>${index + 1}. ${pedido.tipo.charAt(0).toUpperCase() + pedido.tipo.slice(1)}</h5>
-                    <p>
-                        ${pedido.tipo === 'replica' ? `Ref.: **${pedido.referencia}** | ` : ''}
-                        Feito às ${pedido.hora}
-                    </p>
-                    <p>
-                        **Posição na fila de ${pedido.tipo}**: ${posicao} de ${totalNaFila}
-                    </p>
-                    <button class="small-cancel-btn" onclick="cancelarPedidoEspecifico('${pedido.id}')">
-                        Cancelar Este Pedido
-                    </button>
-                </div>
-                <hr style="border-top: 1px solid #eee; margin: 10px 0;">
-            `;
-            
-            // ATUALIZAÇÃO DO meuPedidoId: Guardamos o ID do PRIMEIRO pedido (mais antigo)
-            // para que o botão de cancelar global possa ser usado (se necessário).
-            if (index === 0) {
-                 meuPedidoId = String(pedido.id);
-            }
-        });
-        
-        statusDiv.innerHTML = htmlPedidos;
-        cancelarBtn.style.display = 'none'; // Escondemos o botão global para usar o individual
-        
-    } else {
-        // SE CHEGOU AQUI, O NOME EXISTE, MAS NÃO HÁ PEDIDOS PENDENTES
-        cancelarBtn.style.display = 'none';
-        
-        // Limpar o ID e o Nome local, pois todos os pedidos foram atendidos
-        statusDiv.innerHTML = "<h4>☑️ Pedidos Concluídos</h4><p>Todos os seus pedidos foram atendidos ou removidos. Pode fazer um novo pedido.</p>";
-        meuPedidoId = null;
-        meuNomeParticipante = null;
-        sessionStorage.removeItem('kriolthink_pedido_id');
-        sessionStorage.removeItem('kriolthink_nome');
-    }
+function setLiveStatus(state, text) {
+  const pill = document.getElementById('live-indicator');
+  const label = document.getElementById('live-indicator-text');
+  if (!pill || !label) return;
+  pill.hidden = false;
+  pill.classList.toggle('is-syncing', state === 'syncing');
+  pill.classList.toggle('is-error', state === 'error');
+  label.textContent = text;
 }
 
-
-// =======================================================
-// FUNÇÕES DO MODERADOR 
-// =======================================================
-
-/**
- * Função para eliminar um pedido da fila.
- */
-function eliminarPedido(id) {
-    const params = {
-        action: 'deletePedido',
-        id: id
-    };
-    
-    // Envia a ação de remoção (assíncrono, sem 'await')
-    enviarAcao(params);
-}
-
-/**
- * Atualiza a interface do moderador com os pedidos mais recentes.
- * INCLUI BLOQUEIO: Só executa se o elemento existir (moderador.html).
- */
-function atualizarInterfaceModerador() {
-    const listasDiv = document.getElementById('listas-moderador');
-    
-    // VERIFICAÇÃO CHAVE: Sai se não estiver na página do moderador
-    if (!listasDiv) {
-        return; 
-    }
-    
-    listasDiv.innerHTML = ''; 
-
-    // 1. Filtrar e ordenar por tipo e ordem de pedido (timestamp)
-    const intervencoes = filaDePedidos
-        .filter(p => p.tipo === 'intervencao')
-        .sort((a, b) => a.timestamp - b.timestamp); 
-
-    const replicas = filaDePedidos
-        .filter(p => p.tipo === 'replica')
-        .sort((a, b) => a.timestamp - b.timestamp); 
-
-    // 2. Construir as colunas
-
-    // Coluna Intervenções
-    let htmlIntervencao = `
-        <div class="fila intervencao">
-            <h3>Intervenções (${intervencoes.length})</h3>
-    `;
-    if (intervencoes.length === 0) {
-        htmlIntervencao += '<p>Nenhuma intervenção pendente.</p>';
-    } else {
-        intervencoes.forEach(pedido => {
-            htmlIntervencao += `
-                <div class="pedido-item">
-                    <span>
-                        <strong>${pedido.nome}</strong> 
-                        <span class="tempo-espera" data-timestamp="${pedido.timestamp}"></span> 
-                        <br><small>(${pedido.hora})</small>
-                    </span>
-                    <button onclick="eliminarPedido('${pedido.id}')">Atender/Remover</button>
-                </div>
-            `;
-        });
-    }
-    htmlIntervencao += '</div>';
-
-    // Coluna Réplicas
-    let htmlReplica = `
-        <div class="fila replica">
-            <h3>Réplicas (${replicas.length})</h3>
-    `;
-    if (replicas.length === 0) {
-        htmlReplica += '<p>Nenhuma réplica pendente.</p>';
-    } else {
-        replicas.forEach(pedido => {
-            htmlReplica += `
-                <div class="pedido-item">
-                    <span>
-                        <strong>${pedido.nome}</strong> - Resp. a **${pedido.referencia}**
-                        <span class="tempo-espera" data-timestamp="${pedido.timestamp}"></span> 
-                        <br><small>(${pedido.hora})</small>
-                    </span>
-                    <button onclick="eliminarPedido('${pedido.id}')">Atender/Remover</button>
-                </div>
-            `;
-        });
-    }
-    htmlReplica += '</div>';
-
-    // 3. Inserir no HTML
-    listasDiv.innerHTML = htmlIntervencao + htmlReplica;
-    
-    // Garante que o cálculo do tempo é chamado após o HTML ser carregado
-    calcularTempoEspera();
-}
-
-// --- FUNÇÕES DE SEGURANÇA E LOGIN ---
-
-/**
- * Verifica se o moderador já está logado na sessão.
- */
-function checkLogin() {
-    // Se o marcador estiver na sessionStorage, mostra o painel.
-    if (sessionStorage.getItem('moderador_logado') === 'true') {
-        document.getElementById('login-screen').style.display = 'none';
-        document.getElementById('painel-conteudo').style.display = 'block';
-        
-        // Chamamos a atualização manual para carregar os dados
-        atualizarInterfaceModerador(); 
-        
-        // Retorna verdadeiro para que o código de inicialização continue a atualizar a fila
-        return true; 
-    }
-    return false;
-}
-
-/**
- * Lida com a tentativa de login.
- */
-function verificarSenha() {
-    const input = document.getElementById('senha-input');
-    const erro = document.getElementById('mensagem-erro');
-    
-    if (input.value === SENHA_MODERADOR) {
-        // Senha correta: Esconde o login, mostra o painel, guarda o marcador.
-        sessionStorage.setItem('moderador_logado', 'true');
-        document.getElementById('login-screen').style.display = 'none';
-        document.getElementById('painel-conteudo').style.display = 'block';
-        
-        // Inicia o carregamento dos dados do moderador
-        getPedidos(); 
-    } else {
-        erro.textContent = "Senha incorreta. Tente novamente.";
-        input.value = "";
-    }
-}
-
-/**
- * Termina a sessão do moderador.
- */
-function logoutModerador() {
-    sessionStorage.removeItem('moderador_logado');
-    alert("Sessão terminada. Irá ser redirecionado para a tela de login.");
-    // Força o recarregamento da página para mostrar a tela de login
-    window.location.reload(); 
-}
-
-
-// =======================================================
-// FUNÇÕES DE TEMPO E INICIALIZAÇÃO
-// =======================================================
-
-/**
- * Calcula o tempo de espera (desde o pedido).
- */
-function calcularTempoEspera() {
-    const items = document.querySelectorAll('.tempo-espera');
-    items.forEach(item => {
-        const timestamp = parseInt(item.getAttribute('data-timestamp'));
-        if (isNaN(timestamp)) return;
-        
-        const tempoDecorridoMs = Date.now() - timestamp;
-        const segundos = Math.floor(tempoDecorridoMs / 1000) % 60;
-        const minutos = Math.floor(tempoDecorridoMs / (1000 * 60));
-
-        item.textContent = `(${minutos}m ${segundos}s)`;
-        item.style.fontWeight = 'bold';
-        item.style.color = minutos >= 5 ? '#dc3545' : '#007bff'; 
+// --- Diálogo Nativo de Confirmação (<dialog>) ---
+function initDialogLightDismissFallback() {
+  if ('closedBy' in HTMLDialogElement.prototype) return;
+  const isOutside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll('dialog[closedby="any"]').forEach(dialog => {
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', e => { pressedOutside = isOutside(e, dialog); });
+    dialog.addEventListener('pointerup', e => {
+      if (pressedOutside && isOutside(e, dialog)) dialog.close();
     });
+  });
 }
 
-// =======================================================
-// FUNÇÃO DE ATUALIZAÇÃO MANUAL
-// =======================================================
+function confirmAction({ title, message, confirmLabel = 'Confirmar', danger = true }) {
+  const dialog = document.getElementById('confirm-dialog');
+  if (!dialog || typeof dialog.showModal !== 'function') {
+    return Promise.resolve(window.confirm(message));
+  }
 
-/**
- * Força a atualização da lista, garantindo que o nome atual é persistido.
- */
-function forcarAtualizacaoLista() {
-    const nomeInput = document.getElementById('nome-participante');
-    const nomeAtual = nomeInput.value.trim();
+  document.getElementById('confirm-dialog-title').textContent = title;
+  document.getElementById('confirm-dialog-message').textContent = message;
+  const okBtn = document.getElementById('confirm-dialog-ok');
+  okBtn.textContent = confirmLabel;
+  okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
 
-    if (nomeAtual) {
-        // Se o utilizador mudou o nome, precisamos de o salvar para o rastreio
-        sessionStorage.setItem('kriolthink_nome', nomeAtual);
-        
-        // Atualiza a variável global (para ser usada em handlePedidos)
-        meuNomeParticipante = nomeAtual; 
+  return new Promise(resolve => {
+    const onClose = () => {
+      const confirmed = dialog.returnValue === 'confirm';
+      dialog.returnValue = '';
+      dialog.removeEventListener('close', onClose);
+      resolve(confirmed);
+    };
+    dialog.addEventListener('close', onClose);
+    dialog.showModal();
+  });
+}
+
+// --- Alternância de Tema Claro / Escuro (Modern Web Guidance) ---
+function initThemeToggle() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const btn = document.getElementById('theme-toggle');
+  if (!meta || !btn) return;
+
+  const getSystemScheme = () => (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+  const applyFromStorage = () => {
+    let stored = null;
+    try { stored = localStorage.getItem('color-scheme'); } catch (_) {}
+    meta.content = (stored === 'light' || stored === 'dark') ? stored : 'light dark';
+  };
+
+  btn.addEventListener('click', () => {
+    let stored = null;
+    try { stored = localStorage.getItem('color-scheme'); } catch (_) {}
+    const currentRendered = (stored === 'light' || stored === 'dark') ? stored : getSystemScheme();
+    const target = currentRendered === 'dark' ? 'light' : 'dark';
+    const system = getSystemScheme();
+
+    try {
+      if (target === system) {
+        localStorage.removeItem('color-scheme');
+        meta.content = 'light dark';
+      } else {
+        localStorage.setItem('color-scheme', target);
+        meta.content = target;
+      }
+    } catch (_) {
+      meta.content = target;
     }
-    
-    // Feedback visual imediato
-    document.getElementById('status-participante').innerHTML = `
-        <h4>⏱️ A Atualizar...</h4>
-        <p>A carregar os pedidos mais recentes da fila.</p>
+  });
+
+  window.addEventListener('storage', e => {
+    if (e.key === 'color-scheme') applyFromStorage();
+  });
+}
+
+// ============================================================================
+// COMUNICAÇÃO JSONP ROBUSTA COM GOOGLE APPS SCRIPT
+// ============================================================================
+
+function jsonpRequest(params) {
+  return new Promise((resolve, reject) => {
+    const cbName = `__ktCb_${Date.now()}_${++jsonpSeq}`;
+    const query = new URLSearchParams({ ...params, callback: cbName });
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      script.remove();
+      try { delete window[cbName]; } catch (_) { window[cbName] = undefined; }
+    };
+
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Tempo limite excedido ao comunicar com o servidor.'));
+    }, 12000);
+
+    window[cbName] = data => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(data);
+    };
+
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Falha de ligação ao servidor. Verifique a internet.'));
+    };
+
+    script.src = `${API_URL}?${query.toString()}`;
+    document.body.appendChild(script);
+  });
+}
+
+function applyServerPayload(data) {
+  if (!data) return;
+
+  // Retrocompatibilidade: Apps Script antigo devolve um Array simples
+  if (Array.isArray(data)) {
+    appState.isLegacyBackend = true;
+    appState.pedidos = data.map(normalizePedido);
+  } else if (typeof data === 'object') {
+    if (data.status && String(data.status).startsWith('Erro')) {
+      throw new Error(data.status.replace(/^Erro:\s*/i, ''));
+    }
+    if (Array.isArray(data.pedidos)) {
+      appState.isLegacyBackend = false;
+      appState.pedidos = data.pedidos.map(normalizePedido);
+      appState.ativo = data.ativo || null;
+      appState.inscricoesAbertas = data.inscricoesAbertas !== false;
+      appState.historico = Array.isArray(data.historico) ? data.historico : [];
+      if (data.serverTime) {
+        appState.serverOffsetMs = Number(data.serverTime) - Date.now();
+      }
+    }
+  }
+
+  // Detetar novos pedidos para alerta sonoro do moderador
+  const currentIds = new Set(appState.pedidos.map(p => p.id));
+  if (appState.hasLoadedOnce && isModeratorPage() && isModeratorLoggedIn()) {
+    let hasNew = false;
+    currentIds.forEach(id => {
+      if (!appState.knownPedidoIds.has(id)) hasNew = true;
+    });
+    if (hasNew) {
+      playTone('new');
+      showToast('Novo pedido de palavra na fila.', 'info', 3000);
+    }
+  }
+  appState.knownPedidoIds = currentIds;
+  appState.hasLoadedOnce = true;
+
+  renderCurrentPage();
+}
+
+function normalizePedido(p) {
+  return {
+    id: String(p.id),
+    nome: String(p.nome || '').trim(),
+    tipo: p.tipo === 'replica' ? 'replica' : 'intervencao',
+    referencia: String(p.referencia || '').trim(),
+    timestamp: Number(p.timestamp) || 0,
+    hora: String(p.hora || '')
+  };
+}
+
+async function fetchState(showSyncing = false) {
+  if (appState.isFetching) return;
+  appState.isFetching = true;
+  if (showSyncing) setLiveStatus('syncing', 'A atualizar…');
+
+  try {
+    const data = await jsonpRequest({ action: 'getPedidos' });
+    applyServerPayload(data);
+    setLiveStatus('ok', 'Em direto');
+  } catch (err) {
+    setLiveStatus('error', 'Sem ligação');
+    if (showSyncing) showToast(err.message, 'error');
+  } finally {
+    appState.isFetching = false;
+  }
+}
+
+async function sendAction(params, { successMsg } = {}) {
+  setLiveStatus('syncing', 'A guardar…');
+  try {
+    const data = await jsonpRequest(params);
+    if (data && data.status && String(data.status).startsWith('Erro')) {
+      throw new Error(data.status.replace(/^Erro:\s*/i, ''));
+    }
+    if (data && (Array.isArray(data) || Array.isArray(data.pedidos))) {
+      applyServerPayload(data);
+    } else {
+      await fetchState(false);
+    }
+    setLiveStatus('ok', 'Em direto');
+    if (successMsg) showToast(successMsg, 'success');
+    return true;
+  } catch (err) {
+    setLiveStatus('error', 'Erro');
+    showToast(err.message || 'Erro ao executar ação.', 'error');
+    return false;
+  }
+}
+
+function startPollingAndTicks() {
+  if (!appState.pollTimer) {
+    appState.pollTimer = setInterval(() => fetchState(false), POLL_INTERVAL_MS);
+  }
+  if (!appState.tickTimer) {
+    appState.tickTimer = setInterval(updateLiveTimers, 1000);
+  }
+}
+
+// ============================================================================
+// DETEÇÃO DE PÁGINA & RENDERIZAÇÃO
+// ============================================================================
+
+function isModeratorPage() {
+  return Boolean(document.getElementById('moderador-interface'));
+}
+
+function isModeratorLoggedIn() {
+  return sessionStorage.getItem('kt_mod_auth') === 'true';
+}
+
+function getModeratorPassword() {
+  return sessionStorage.getItem('kt_mod_pass') || '';
+}
+
+function renderCurrentPage() {
+  if (isModeratorPage()) {
+    if (isModeratorLoggedIn()) renderModeratorDashboard();
+  } else {
+    renderParticipantView();
+  }
+  updateLiveTimers();
+}
+
+// ============================================================================
+// VISTA DO PARTICIPANTE (index.html)
+// ============================================================================
+
+function getSavedParticipantName() {
+  try {
+    return localStorage.getItem('kt_nome') || sessionStorage.getItem('kriolthink_nome') || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function saveParticipantName(name) {
+  try {
+    if (name) {
+      localStorage.setItem('kt_nome', name);
+      sessionStorage.setItem('kriolthink_nome', name);
+    }
+  } catch (_) {}
+}
+
+function initParticipantPage() {
+  const form = document.getElementById('pedido-form');
+  const nomeInput = document.getElementById('nome-participante');
+  const refField = document.getElementById('referencia-field');
+  const refInput = document.getElementById('referencia-participante');
+  const submitBtn = document.getElementById('submit-pedido-btn');
+  const refreshBtn = document.getElementById('refresh-btn');
+  const radios = form.querySelectorAll('input[name="tipo"]');
+
+  const savedName = getSavedParticipantName();
+  if (savedName) nomeInput.value = savedName;
+
+  const syncTipoUI = () => {
+    const isReplica = form.querySelector('input[name="tipo"]:checked')?.value === 'replica';
+    refField.hidden = !isReplica;
+    refInput.required = isReplica;
+    if (!isReplica) {
+      refInput.classList.remove('user-invalid-fallback');
+      refInput.setAttribute('aria-invalid', 'false');
+    }
+    submitBtn.textContent = isReplica ? 'Pedir Réplica' : 'Pedir Intervenção';
+    submitBtn.className = isReplica ? 'btn btn-amber btn-lg' : 'btn btn-primary btn-lg';
+  };
+
+  radios.forEach(r => r.addEventListener('change', syncTipoUI));
+  syncTipoUI();
+
+  // Sincronizar nome ao alterar para atualizar "Os Meus Pedidos" imediatamente
+  nomeInput.addEventListener('blur', () => {
+    const trimmed = nomeInput.value.trim();
+    if (trimmed) {
+      saveParticipantName(trimmed);
+      renderParticipantView();
+    }
+  });
+
+  // Validação acessível inline
+  const validateInput = input => {
+    const valid = input.checkValidity() && (!input.required || input.value.trim().length > 0);
+    input.classList.toggle('user-invalid-fallback', !valid);
+    input.setAttribute('aria-invalid', valid ? 'false' : 'true');
+    const errorId = input.dataset.error;
+    if (errorId) {
+      const ids = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== errorId);
+      if (!valid) ids.push(errorId);
+      input.setAttribute('aria-describedby', ids.join(' '));
+    }
+    return valid;
+  };
+
+  [nomeInput, refInput].forEach(input => {
+    input.addEventListener('input', () => {
+      if (input.getAttribute('aria-invalid') === 'true') validateInput(input);
+    });
+  });
+
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!appState.inscricoesAbertas) {
+      showToast('As inscrições estão temporariamente fechadas pelo moderador.', 'warning');
+      return;
+    }
+
+    const tipo = form.querySelector('input[name="tipo"]:checked')?.value || 'intervencao';
+    const nomeOk = validateInput(nomeInput);
+    const refOk = tipo === 'replica' ? validateInput(refInput) : true;
+
+    if (!nomeOk) {
+      nomeInput.focus();
+      return;
+    }
+    if (!refOk) {
+      refInput.focus();
+      return;
+    }
+
+    const nome = nomeInput.value.trim();
+    const referencia = tipo === 'replica' ? refInput.value.trim() : '';
+    saveParticipantName(nome);
+
+    submitBtn.disabled = true;
+    const originalLabel = submitBtn.textContent;
+    submitBtn.textContent = 'A enviar pedido…';
+
+    const ok = await sendAction({
+      action: 'addPedido',
+      id: Date.now().toString(),
+      nome,
+      tipo,
+      referencia,
+      timestamp: Date.now(),
+      hora: new Date().toLocaleTimeString('pt-PT')
+    }, {
+      successMsg: tipo === 'replica' ? 'Pedido de réplica registado na fila!' : 'Pedido de intervenção registado na fila!'
+    });
+
+    submitBtn.disabled = !appState.inscricoesAbertas;
+    submitBtn.textContent = originalLabel;
+
+    if (ok) {
+      refInput.value = '';
+      refInput.classList.remove('user-invalid-fallback');
+      refInput.setAttribute('aria-invalid', 'false');
+    }
+  });
+
+  refreshBtn.addEventListener('click', () => {
+    const trimmed = nomeInput.value.trim();
+    if (trimmed) saveParticipantName(trimmed);
+    fetchState(true);
+  });
+
+  fetchState(true);
+  startPollingAndTicks();
+}
+
+function renderParticipantView() {
+  const closedBanner = document.getElementById('inscricoes-fechadas-banner');
+  const submitBtn = document.getElementById('submit-pedido-btn');
+  if (closedBanner && submitBtn) {
+    closedBanner.hidden = appState.inscricoesAbertas;
+    submitBtn.disabled = !appState.inscricoesAbertas;
+  }
+
+  const meuNome = normalizeName(getSavedParticipantName() || document.getElementById('nome-participante')?.value);
+
+  // 1. Palco "A falar agora"
+  const stageSection = document.getElementById('participant-stage');
+  if (stageSection) {
+    if (appState.ativo) {
+      const isMe = meuNome && normalizeName(appState.ativo.nome) === meuNome;
+      stageSection.hidden = false;
+      stageSection.classList.toggle('is-my-turn', Boolean(isMe));
+
+      const badge = document.getElementById('stage-badge');
+      badge.className = isMe
+        ? 'badge badge-success'
+        : (appState.ativo.tipo === 'replica' ? 'badge badge-replica' : 'badge badge-intervencao');
+      badge.textContent = isMe
+        ? '🎤 É a sua vez de falar!'
+        : (appState.ativo.tipo === 'replica' ? 'A falar agora · Réplica' : 'A falar agora · Intervenção');
+
+      document.getElementById('stage-speaker-name').textContent = appState.ativo.nome;
+      document.getElementById('stage-speaker-meta').textContent = appState.ativo.referencia
+        ? `Em resposta a: ${appState.ativo.referencia}`
+        : (appState.ativo.pausado ? 'Cronómetro em pausa' : 'Intervenção em curso');
+    } else {
+      stageSection.hidden = true;
+    }
+  }
+
+  // 2. Separar e ordenar filas
+  const intervencoes = appState.pedidos
+    .filter(p => p.tipo === 'intervencao')
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const replicas = appState.pedidos
+    .filter(p => p.tipo === 'replica')
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  // 3. Os Meus Pedidos
+  const myCard = document.getElementById('my-requests-card');
+  const myList = document.getElementById('status-participante');
+  const myCount = document.getElementById('my-requests-count');
+  const meusPedidos = meuNome
+    ? appState.pedidos.filter(p => normalizeName(p.nome) === meuNome).sort((a, b) => a.timestamp - b.timestamp)
+    : [];
+
+  if (myCard && myList) {
+    if (meusPedidos.length > 0) {
+      myCard.hidden = false;
+      myCount.textContent = String(meusPedidos.length);
+      myList.innerHTML = meusPedidos.map(p => {
+        const fila = p.tipo === 'replica' ? replicas : intervencoes;
+        const pos = fila.findIndex(item => item.id === p.id) + 1;
+        const isNext = pos === 1;
+        const tipoLabel = p.tipo === 'replica' ? 'Réplica' : 'Intervenção';
+        const badgeCls = p.tipo === 'replica' ? 'badge-replica' : 'badge-intervencao';
+
+        return `
+          <div class="my-request-item ${isNext ? 'is-next' : ''}">
+            <div>
+              <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                <span class="badge ${badgeCls}">${tipoLabel}</span>
+                ${isNext ? '<span class="badge badge-success">Próximo na fila!</span>' : ''}
+              </div>
+              <p class="my-request-pos">
+                Posição #${pos} de ${fila.length}
+                ${p.referencia ? ` · Ref.: <strong>${escapeHtml(p.referencia)}</strong>` : ''}
+              </p>
+              <small style="color: var(--text-secondary);">
+                Pedido às ${escapeHtml(p.hora)} · Espera: <span class="tempo-espera" data-timestamp="${p.timestamp}"></span>
+              </small>
+            </div>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-cancel-id="${escapeHtml(p.id)}">
+              Cancelar
+            </button>
+          </div>
+        `;
+      }).join('');
+
+      myList.querySelectorAll('[data-cancel-id]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const ok = await confirmAction({
+            title: 'Cancelar pedido de palavra?',
+            message: 'O seu pedido será removido da fila atual.',
+            confirmLabel: 'Sim, cancelar',
+            danger: true
+          });
+          if (ok) {
+            sendAction({ action: 'deletePedido', id: btn.dataset.cancelId }, { successMsg: 'Pedido cancelado.' });
+          }
+        });
+      });
+    } else {
+      myCard.hidden = true;
+      myList.innerHTML = '';
+    }
+  }
+
+  // 4. Fila Pública
+  const publicBox = document.getElementById('public-queue-container');
+  if (publicBox) {
+    const renderPublicCol = (title, items, badgeCls) => `
+      <div class="public-queue-box">
+        <h3>
+          <span>${title}</span>
+          <span class="badge ${badgeCls}">${items.length}</span>
+        </h3>
+        ${items.length === 0
+          ? '<p style="margin:0; font-size:0.85rem; color:var(--text-secondary);">Fila vazia</p>'
+          : `<ol class="public-queue-list">
+              ${items.map((p, idx) => {
+                const isMe = meuNome && normalizeName(p.nome) === meuNome;
+                return `
+                  <li class="public-queue-item ${isMe ? 'is-me' : ''}">
+                    <span class="queue-rank">${idx + 1}</span>
+                    <span style="min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis;">
+                      ${escapeHtml(p.nome)} ${isMe ? '<span class="badge badge-intervencao" style="margin-left:0.25rem;">Você</span>' : ''}
+                      ${p.referencia ? `<div style="font-size:0.76rem; color:var(--text-secondary);">→ ${escapeHtml(p.referencia)}</div>` : ''}
+                    </span>
+                  </li>
+                `;
+              }).join('')}
+            </ol>`
+        }
+      </div>
     `;
 
-    // Força a chamada do GET (que chamará handlePedidos)
-    getPedidos();
+    publicBox.innerHTML =
+      renderPublicCol('🎙️ Intervenções', intervencoes, 'badge-intervencao') +
+      renderPublicCol('💬 Réplicas', replicas, 'badge-replica');
+  }
 }
 
-// --- INICIALIZAÇÃO (SETUP) ---
-document.addEventListener('DOMContentLoaded', () => {
-    // Verifica se estamos na página do moderador
-    if (document.getElementById('moderador-interface')) {
-        // Se estivermos no painel do moderador, tentamos o login
-        const estaLogado = checkLogin();
+// ============================================================================
+// PAINEL DO MODERADOR (moderador.html)
+// ============================================================================
 
-        if (estaLogado) {
-            // Se já estiver logado, inicia a atualização automática (que só corre se o painel estiver visível)
-            setInterval(getPedidos, 5000);
-            setInterval(calcularTempoEspera, 1000);
-        }
-        // Nota: Se não estiver logado, as chamadas setInterval são omitidas
-    } else {
-        // Lógica original para o participante
-        getPedidos();
-        setInterval(getPedidos, 5000);
+function getDefaultDurationSec(tipo) {
+  const inputId = tipo === 'replica' ? 'duracao-replica' : 'duracao-intervencao';
+  const fallbackMin = tipo === 'replica' ? 1 : 3;
+  const val = parseFloat(document.getElementById(inputId)?.value);
+  return Math.round((Number.isFinite(val) && val > 0 ? val : fallbackMin) * 60);
+}
+
+function initModeratorPage() {
+  const loginForm = document.getElementById('login-form');
+  const senhaInput = document.getElementById('senha-input');
+  const erroEl = document.getElementById('mensagem-erro');
+  const loginBtn = document.getElementById('login-submit-btn');
+
+  // Restaurar preferências locais do moderador
+  try {
+    appState.soundEnabled = localStorage.getItem('kt_sound') !== 'false';
+    const savedInt = localStorage.getItem('kt_dur_int');
+    const savedRep = localStorage.getItem('kt_dur_rep');
+    if (savedInt) document.getElementById('duracao-intervencao').value = savedInt;
+    if (savedRep) document.getElementById('duracao-replica').value = savedRep;
+  } catch (_) {}
+
+  document.getElementById('duracao-intervencao')?.addEventListener('change', e => {
+    try { localStorage.setItem('kt_dur_int', e.target.value); } catch (_) {}
+  });
+  document.getElementById('duracao-replica')?.addEventListener('change', e => {
+    try { localStorage.setItem('kt_dur_rep', e.target.value); } catch (_) {}
+  });
+
+  const enterDashboard = () => {
+    document.getElementById('login-screen').hidden = true;
+    const panel = document.getElementById('painel-conteudo');
+    panel.hidden = false;
+    panel.style.display = 'flex';
+    syncSoundButton();
+    fetchState(true);
+    startPollingAndTicks();
+  };
+
+  loginForm.addEventListener('submit', async e => {
+    e.preventDefault();
+    const senha = senhaInput.value.trim();
+    if (!senha) {
+      erroEl.textContent = 'Introduza a senha do moderador.';
+      senhaInput.focus();
+      return;
     }
+
+    erroEl.textContent = '';
+    loginBtn.disabled = true;
+    loginBtn.textContent = 'A verificar…';
+
+    try {
+      const res = await jsonpRequest({ action: 'verifyAuth', senha });
+      // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
+      const authorized = (typeof res?.ok === 'boolean')
+        ? res.ok
+        : (senha === LEGACY_FALLBACK_PASSWORD);
+
+      if (authorized) {
+        sessionStorage.setItem('kt_mod_auth', 'true');
+        sessionStorage.setItem('kt_mod_pass', senha);
+        enterDashboard();
+      } else {
+        erroEl.textContent = 'Senha incorreta. Tente novamente.';
+        senhaInput.value = '';
+        senhaInput.focus();
+      }
+    } catch (_) {
+      // Fallback caso o servidor não reconheça verifyAuth ou rede instável
+      if (senha === LEGACY_FALLBACK_PASSWORD) {
+        sessionStorage.setItem('kt_mod_auth', 'true');
+        sessionStorage.setItem('kt_mod_pass', senha);
+        enterDashboard();
+      } else {
+        erroEl.textContent = 'Não foi possível validar a senha. Verifique a ligação.';
+      }
+    } finally {
+      loginBtn.disabled = false;
+      loginBtn.textContent = 'Entrar no Painel';
+    }
+  });
+
+  // Botões da barra de comandos
+  document.getElementById('toggle-inscricoes-btn').addEventListener('click', async () => {
+    const nextState = !appState.inscricoesAbertas;
+    if (appState.isLegacyBackend) {
+      showToast('Atualize o Google Apps Script (Code.gs) para sincronizar o fecho de inscrições.', 'warning');
+      return;
+    }
+    await sendAction({
+      action: 'toggleInscricoes',
+      abertas: String(nextState),
+      senha: getModeratorPassword()
+    }, {
+      successMsg: nextState ? 'Inscrições reabertas!' : 'Inscrições pausadas para participantes.'
+    });
+  });
+
+  document.getElementById('share-qr-btn').addEventListener('click', openShareQrModal);
+
+  document.getElementById('toggle-sound-btn').addEventListener('click', () => {
+    appState.soundEnabled = !appState.soundEnabled;
+    try { localStorage.setItem('kt_sound', String(appState.soundEnabled)); } catch (_) {}
+    syncSoundButton();
+    if (appState.soundEnabled) playTone('new');
+  });
+
+  document.getElementById('mod-refresh-btn').addEventListener('click', () => fetchState(true));
+
+  document.getElementById('clear-queue-btn').addEventListener('click', async () => {
+    if (appState.pedidos.length === 0) {
+      showToast('A fila já está vazia.', 'info');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Limpar toda a fila?',
+      message: `Isto vai remover todos os ${appState.pedidos.length} pedidos pendentes. Esta ação não pode ser desfeita.`,
+      confirmLabel: 'Limpar Fila',
+      danger: true
+    });
+    if (!ok) return;
+
+    if (appState.isLegacyBackend) {
+      for (const p of [...appState.pedidos]) {
+        await sendAction({ action: 'deletePedido', id: p.id });
+      }
+      showToast('Fila limpa.', 'success');
+    } else {
+      await sendAction({ action: 'limparFila', senha: getModeratorPassword() }, { successMsg: 'Fila limpa com sucesso.' });
+    }
+  });
+
+  document.getElementById('clear-history-btn').addEventListener('click', async () => {
+    const ok = await confirmAction({
+      title: 'Reiniciar histórico do debate?',
+      message: 'Todos os registos de participações deste debate serão limpos.',
+      confirmLabel: 'Reiniciar Histórico',
+      danger: true
+    });
+    if (!ok) return;
+
+    if (appState.isLegacyBackend) {
+      appState.historico = [];
+      renderModeratorDashboard();
+      showToast('Histórico local reiniciado.', 'success');
+    } else {
+      await sendAction({ action: 'limparHistorico', senha: getModeratorPassword() }, { successMsg: 'Histórico reiniciado.' });
+    }
+  });
+
+  document.getElementById('logout-btn').addEventListener('click', async () => {
+    const ok = await confirmAction({
+      title: 'Terminar sessão?',
+      message: 'Terá de introduzir novamente a senha para voltar ao painel.',
+      confirmLabel: 'Terminar Sessão',
+      danger: true
+    });
+    if (!ok) return;
+    sessionStorage.removeItem('kt_mod_auth');
+    sessionStorage.removeItem('kt_mod_pass');
+    window.location.reload();
+  });
+
+  document.getElementById('copy-link-btn').addEventListener('click', async () => {
+    const input = document.getElementById('share-url-input');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      showToast('Link copiado para a área de transferência!', 'success');
+    } catch (_) {
+      input.select();
+      document.execCommand('copy');
+      showToast('Link copiado!', 'success');
+    }
+  });
+
+  if (isModeratorLoggedIn()) {
+    enterDashboard();
+  } else {
+    senhaInput.focus();
+  }
+}
+
+function syncSoundButton() {
+  const btn = document.getElementById('toggle-sound-btn');
+  if (!btn) return;
+  btn.setAttribute('aria-pressed', String(appState.soundEnabled));
+  btn.textContent = appState.soundEnabled ? '🔔 Som: Ligado' : '🔕 Som: Desligado';
+}
+
+function getParticipantShareUrl() {
+  const url = new URL('index.html', window.location.href);
+  return url.toString();
+}
+
+let qrLibPromise = null;
+function loadQrLibrary() {
+  if (window.qrcode) return Promise.resolve(window.qrcode);
+  if (qrLibPromise) return qrLibPromise;
+  qrLibPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+    s.onload = () => resolve(window.qrcode);
+    s.onerror = () => reject(new Error('Falha ao carregar gerador QR'));
+    document.head.appendChild(s);
+  });
+  return qrLibPromise;
+}
+
+async function openShareQrModal() {
+  const dialog = document.getElementById('qr-dialog');
+  const urlInput = document.getElementById('share-url-input');
+  const qrBox = document.getElementById('qr-code-box');
+  const shareUrl = getParticipantShareUrl();
+
+  urlInput.value = shareUrl;
+  dialog.showModal();
+
+  try {
+    const qrFactory = await loadQrLibrary();
+    const qr = qrFactory(0, 'M');
+    qr.addData(shareUrl);
+    qr.make();
+    qrBox.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  } catch (_) {
+    qrBox.innerHTML = '<span style="color:#475569; font-size:0.85rem;">QR indisponível offline — copie o link abaixo.</span>';
+  }
+}
+
+async function activateSpeaker(pedido) {
+  const duracaoSegundos = getDefaultDurationSec(pedido.tipo);
+  appState.overtimeBeepedForId = null;
+
+  if (appState.isLegacyBackend) {
+    // Modo retrocompatível até Code.gs ser publicado
+    await sendAction({ action: 'deletePedido', id: pedido.id });
+    appState.ativo = {
+      ...pedido,
+      inicioFala: Date.now(),
+      duracaoSegundos,
+      restanteSegundos: duracaoSegundos,
+      pausado: false
+    };
+    appState.historico.push({ ...pedido, timestamp: Date.now() });
+    renderModeratorDashboard();
+    showToast(`A dar palavra a ${pedido.nome}.`, 'success');
+    return;
+  }
+
+  await sendAction({
+    action: 'ativarPedido',
+    id: pedido.id,
+    nome: pedido.nome,
+    tipo: pedido.tipo,
+    referencia: pedido.referencia,
+    duracaoSegundos,
+    senha: getModeratorPassword()
+  }, { successMsg: `A dar palavra a ${pedido.nome}.` });
+}
+
+async function updateActiveTimer(changes) {
+  if (!appState.ativo) return;
+  const currentRem = Math.max(0, getRemainingSeconds(appState.ativo));
+  const nextPausado = changes.pausado !== undefined ? changes.pausado : appState.ativo.pausado;
+  const nextRestante = changes.restanteSegundos !== undefined ? changes.restanteSegundos : currentRem;
+  const nextDuracao = changes.duracaoSegundos !== undefined
+    ? changes.duracaoSegundos
+    : Math.max(appState.ativo.duracaoSegundos || 60, nextRestante);
+
+  appState.ativo = {
+    ...appState.ativo,
+    pausado: nextPausado,
+    restanteSegundos: nextRestante,
+    duracaoSegundos: nextDuracao,
+    inicioFala: Date.now() + appState.serverOffsetMs
+  };
+  if (nextRestante > 0) appState.overtimeBeepedForId = null;
+  renderModeratorDashboard();
+
+  if (!appState.isLegacyBackend) {
+    await sendAction({
+      action: 'atualizarTimer',
+      pausado: String(nextPausado),
+      restanteSegundos: String(nextRestante),
+      duracaoSegundos: String(nextDuracao),
+      senha: getModeratorPassword()
+    });
+  }
+}
+
+async function finishActiveSpeech() {
+  if (appState.isLegacyBackend) {
+    appState.ativo = null;
+    renderModeratorDashboard();
+    return;
+  }
+  await sendAction({ action: 'encerrarFala', senha: getModeratorPassword() }, { successMsg: 'Fala concluída.' });
+}
+
+function getSpeakerCountsMap() {
+  const counts = new Map();
+  appState.historico.forEach(h => {
+    const key = normalizeName(h.nome);
+    if (!key) return;
+    const entry = counts.get(key) || { nome: h.nome, total: 0, intervencoes: 0, replicas: 0 };
+    entry.total += 1;
+    if (h.tipo === 'replica') entry.replicas += 1;
+    else entry.intervencoes += 1;
+    counts.set(key, entry);
+  });
+  return counts;
+}
+
+function renderModeratorDashboard() {
+  // 1. Botão de Inscrições
+  const inscBtn = document.getElementById('toggle-inscricoes-btn');
+  if (inscBtn) {
+    inscBtn.textContent = appState.inscricoesAbertas ? '🟢 Inscrições Abertas' : '⏸️ Inscrições Fechadas';
+    inscBtn.className = appState.inscricoesAbertas ? 'btn btn-secondary btn-sm' : 'btn btn-amber btn-sm';
+  }
+
+  // 2. Filas ordenadas
+  const intervencoes = appState.pedidos
+    .filter(p => p.tipo === 'intervencao')
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const replicas = appState.pedidos
+    .filter(p => p.tipo === 'replica')
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  const totalBadge = document.getElementById('total-pending-badge');
+  if (totalBadge) {
+    const n = appState.pedidos.length;
+    totalBadge.textContent = `${n} ${n === 1 ? 'pendente' : 'pendentes'}`;
+  }
+
+  // 3. Palco "A Falar Agora"
+  const stageCard = document.getElementById('moderator-stage');
+  const stageContent = document.getElementById('moderator-stage-content');
+  if (stageCard && stageContent) {
+    if (appState.ativo) {
+      const a = appState.ativo;
+      const badgeCls = a.tipo === 'replica' ? 'badge-replica' : 'badge-intervencao';
+      const tipoLabel = a.tipo === 'replica' ? 'Réplica' : 'Intervenção';
+
+      stageContent.innerHTML = `
+        <div class="stage-body">
+          <div>
+            <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+              <span class="badge ${badgeCls}">🎤 A falar agora · ${tipoLabel}</span>
+              ${a.pausado ? '<span class="badge badge-neutral">Em pausa</span>' : ''}
+            </div>
+            <h2 class="stage-speaker-name">${escapeHtml(a.nome)}</h2>
+            <p class="stage-meta">${a.referencia ? `Em resposta a: <strong>${escapeHtml(a.referencia)}</strong>` : 'Intervenção principal'}</p>
+          </div>
+          <div id="mod-timer-display" class="timer-display" aria-label="Tempo restante"></div>
+        </div>
+        <div class="timer-progress-track" aria-hidden="true">
+          <div id="mod-timer-bar" class="timer-progress-bar" style="width: 100%"></div>
+        </div>
+        <div class="stage-controls">
+          <button type="button" id="btn-timer-pause" class="btn btn-secondary btn-sm">
+            ${a.pausado ? '▶ Retomar' : '⏸ Pausar'}
+          </button>
+          <button type="button" id="btn-timer-plus30" class="btn btn-secondary btn-sm">+30s</button>
+          <button type="button" id="btn-timer-reset" class="btn btn-ghost btn-sm">↺ Reiniciar</button>
+          <button type="button" id="btn-finish-speech" class="btn btn-primary btn-sm" style="margin-left:auto;">
+            ✓ Concluir Fala
+          </button>
+        </div>
+      `;
+
+      document.getElementById('btn-timer-pause').addEventListener('click', () => {
+        updateActiveTimer({ pausado: !a.pausado });
+      });
+      document.getElementById('btn-timer-plus30').addEventListener('click', () => {
+        const rem = Math.max(0, getRemainingSeconds(appState.ativo));
+        updateActiveTimer({ restanteSegundos: rem + 30 });
+      });
+      document.getElementById('btn-timer-reset').addEventListener('click', () => {
+        const dur = getDefaultDurationSec(a.tipo);
+        updateActiveTimer({ restanteSegundos: dur, duracaoSegundos: dur, pausado: false });
+      });
+      document.getElementById('btn-finish-speech').addEventListener('click', finishActiveSpeech);
+    } else {
+      stageCard.classList.remove('is-warning', 'is-overtime');
+      const nextRep = replicas[0];
+      const nextInt = intervencoes[0];
+      stageContent.innerHTML = `
+        <div class="stage-empty">
+          <div>
+            <span class="badge badge-neutral">Palco livre</span>
+            <p class="stage-meta" style="margin-top:0.35rem;">Selecione um pedido abaixo ou chame diretamente o próximo da fila.</p>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" id="btn-call-next-rep" class="btn btn-amber btn-sm" ${nextRep ? '' : 'disabled'}>
+              💬 Próxima Réplica${nextRep ? `: ${escapeHtml(nextRep.nome)}` : ''}
+            </button>
+            <button type="button" id="btn-call-next-int" class="btn btn-primary btn-sm" ${nextInt ? '' : 'disabled'}>
+              🎙️ Próxima Intervenção${nextInt ? `: ${escapeHtml(nextInt.nome)}` : ''}
+            </button>
+          </div>
+        </div>
+      `;
+
+      if (nextRep) {
+        document.getElementById('btn-call-next-rep').addEventListener('click', () => activateSpeaker(nextRep));
+      }
+      if (nextInt) {
+        document.getElementById('btn-call-next-int').addEventListener('click', () => activateSpeaker(nextInt));
+      }
+    }
+  }
+
+  // 4. Filas do Moderador
+  const listasDiv = document.getElementById('listas-moderador');
+  const countsMap = getSpeakerCountsMap();
+
+  const renderFila = (titulo, items, isReplica) => `
+    <div class="fila-col ${isReplica ? 'fila-replica' : ''}">
+      <div class="fila-header">
+        <h3>${titulo} <span class="badge ${isReplica ? 'badge-replica' : 'badge-intervencao'}">${items.length}</span></h3>
+      </div>
+      ${items.length === 0
+        ? `<div class="empty-state">Nenhuma ${isReplica ? 'réplica' : 'intervenção'} pendente.</div>`
+        : `<div class="pedido-list">
+            ${items.map((p, idx) => {
+              const prevCount = countsMap.get(normalizeName(p.nome))?.total || 0;
+              return `
+                <article class="pedido-item">
+                  <div class="pedido-info">
+                    <div class="pedido-top">
+                      <span class="queue-rank">${idx + 1}</span>
+                      <span class="pedido-name">${escapeHtml(p.nome)}</span>
+                      ${prevCount > 0 ? `<span class="badge badge-neutral" title="Participações neste debate">Já falou ${prevCount}×</span>` : ''}
+                    </div>
+                    ${p.referencia ? `<p class="pedido-ref">Resp. a <strong>${escapeHtml(p.referencia)}</strong></p>` : ''}
+                    <div class="pedido-meta">
+                      <span>${escapeHtml(p.hora)}</span>
+                      <span>·</span>
+                      <span class="tempo-espera" data-timestamp="${p.timestamp}"></span>
+                    </div>
+                  </div>
+                  <div class="pedido-actions">
+                    <button type="button" class="btn ${isReplica ? 'btn-amber' : 'btn-primary'} btn-sm" data-activate-id="${escapeHtml(p.id)}">
+                      Dar Palavra
+                    </button>
+                    <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-id="${escapeHtml(p.id)}" data-delete-name="${escapeHtml(p.nome)}" title="Remover sem ativar">
+                      ✕
+                    </button>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>`
+      }
+    </div>
+  `;
+
+  if (listasDiv) {
+    listasDiv.innerHTML =
+      renderFila('🎙️ Intervenções', intervencoes, false) +
+      renderFila('💬 Réplicas', replicas, true);
+
+    listasDiv.querySelectorAll('[data-activate-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pedido = appState.pedidos.find(p => p.id === btn.dataset.activateId);
+        if (pedido) activateSpeaker(pedido);
+      });
+    });
+
+    listasDiv.querySelectorAll('[data-delete-id]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const ok = await confirmAction({
+          title: 'Remover pedido da fila?',
+          message: `Remover o pedido de ${btn.dataset.deleteName} sem o chamar ao palco?`,
+          confirmLabel: 'Remover',
+          danger: true
+        });
+        if (ok) {
+          sendAction({ action: 'deletePedido', id: btn.dataset.deleteId }, { successMsg: 'Pedido removido.' });
+        }
+      });
+    });
+  }
+
+  // 5. Histórico e Resumo
+  renderHistorySection(countsMap);
+  updateLiveTimers();
+}
+
+function renderHistorySection(countsMap) {
+  const totalBadge = document.getElementById('history-total-badge');
+  const statsEl = document.getElementById('history-stats');
+  const tableWrap = document.getElementById('history-table-wrap');
+  if (!statsEl || !tableWrap) return;
+
+  const total = appState.historico.length;
+  const totalInt = appState.historico.filter(h => h.tipo !== 'replica').length;
+  const totalRep = appState.historico.filter(h => h.tipo === 'replica').length;
+
+  if (totalBadge) totalBadge.textContent = `${total} ${total === 1 ? 'fala' : 'falas'}`;
+
+  statsEl.innerHTML = `
+    <div class="stat-box">
+      <div class="stat-value">${total}</div>
+      <div class="stat-label">Total de Falas</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">${totalInt}</div>
+      <div class="stat-label">Intervenções</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-value">${totalRep}</div>
+      <div class="stat-label">Réplicas</div>
+    </div>
+  `;
+
+  const rows = Array.from(countsMap.values()).sort((a, b) => b.total - a.total || a.nome.localeCompare(b.nome));
+  if (rows.length === 0) {
+    tableWrap.innerHTML = '<div class="empty-state">Ainda não há participações registadas neste debate.</div>';
+    return;
+  }
+
+  tableWrap.innerHTML = `
+    <table class="history-table">
+      <thead>
+        <tr>
+          <th>Participante</th>
+          <th>Intervenções</th>
+          <th>Réplicas</th>
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map(r => `
+          <tr>
+            <td><strong>${escapeHtml(r.nome)}</strong></td>
+            <td>${r.intervencoes}</td>
+            <td>${r.replicas}</td>
+            <td><span class="badge badge-intervencao">${r.total}</span></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+// ============================================================================
+// ATUALIZAÇÃO CONTÍNUA DE CRONÓMETROS (1s)
+// ============================================================================
+
+function updateLiveTimers() {
+  // 1. Tempos de espera na fila
+  document.querySelectorAll('.tempo-espera').forEach(el => {
+    const ts = Number(el.getAttribute('data-timestamp'));
+    if (!ts) return;
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    const mins = Math.floor(elapsedSec / 60);
+    const secs = elapsedSec % 60;
+    el.textContent = `${mins}m ${String(secs).padStart(2, '0')}s`;
+    el.classList.toggle('is-long', mins >= 5);
+  });
+
+  // 2. Cronómetro do Orador Ativo (Participante e Moderador)
+  if (!appState.ativo) return;
+  const rem = getRemainingSeconds(appState.ativo);
+  const dur = Math.max(1, Number(appState.ativo.duracaoSegundos || 180));
+  const pct = Math.max(0, Math.min(100, (rem / dur) * 100));
+  const isOvertime = rem <= 0;
+  const isWarning = !isOvertime && rem <= 30;
+
+  const updateStage = (cardId, displayId, barId) => {
+    const card = document.getElementById(cardId);
+    const display = document.getElementById(displayId);
+    const bar = document.getElementById(barId);
+    if (!card || !display || !bar) return;
+    display.textContent = formatMMSS(rem);
+    bar.style.width = `${pct}%`;
+    card.classList.toggle('is-warning', isWarning);
+    card.classList.toggle('is-overtime', isOvertime);
+  };
+
+  updateStage('participant-stage', 'stage-timer-display', 'stage-timer-bar');
+  updateStage('moderator-stage', 'mod-timer-display', 'mod-timer-bar');
+
+  // Alerta sonoro único no painel do moderador quando o tempo esgota
+  if (isOvertime && isModeratorPage() && isModeratorLoggedIn() && appState.overtimeBeepedForId !== appState.ativo.id) {
+    appState.overtimeBeepedForId = appState.ativo.id;
+    playTone('overtime');
+    showToast(`Tempo esgotado para ${appState.ativo.nome}.`, 'warning');
+  }
+}
+
+// ============================================================================
+// INICIALIZAÇÃO
+// ============================================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  initThemeToggle();
+  initDialogLightDismissFallback();
+
+  if (isModeratorPage()) {
+    initModeratorPage();
+  } else if (document.getElementById('participante-interface')) {
+    initParticipantPage();
+  }
 });

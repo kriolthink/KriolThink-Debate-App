@@ -37,6 +37,16 @@ function getOrCreateSheet_(ss, name, headers) {
   return sheet;
 }
 
+function formatHoraCell_(val, ts) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'HH:mm');
+  }
+  if (ts) {
+    return Utilities.formatDate(new Date(Number(ts)), Session.getScriptTimeZone(), 'HH:mm');
+  }
+  return String(val || '');
+}
+
 function readPedidos_(ss) {
   const sheet = getOrCreateSheet_(ss, SHEET_PEDIDOS, ['id', 'nome', 'tipo', 'referencia', 'timestamp', 'hora']);
   const values = sheet.getDataRange().getValues();
@@ -46,13 +56,14 @@ function readPedidos_(ss) {
   for (let i = 1; i < values.length; i++) {
     const row = values[i];
     if (!row[0] && !row[1]) continue;
+    const ts = Number(row[4]) || 0;
     pedidos.push({
       id: String(row[0]),
       nome: String(row[1] || ''),
       tipo: String(row[2] || 'intervencao'),
       referencia: String(row[3] || ''),
-      timestamp: Number(row[4]) || 0,
-      hora: String(row[5] || '')
+      timestamp: ts,
+      hora: formatHoraCell_(row[5], ts)
     });
   }
   return pedidos;

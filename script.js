@@ -20,6 +20,7 @@ const appState = {
   knownPedidoIds: new Set(),
   overtimeBeepedForId: null,
   soundEnabled: true,
+  lastRenderSignature: '',
   pollTimer: null,
   tickTimer: null
 };
@@ -237,6 +238,30 @@ function initThemeToggle() {
 // COMUNICAÇÃO JSONP ROBUSTA COM GOOGLE APPS SCRIPT
 // ============================================================================
 
+function apiRequest(params) {
+  const query = new URLSearchParams(params);
+  const url = `${API_URL}?${query.toString()}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  // credentials: 'omit' evita redirecionamento multi-conta Google (/macros/u/N/) e bloqueio ORB
+  return fetch(url, {
+    method: 'GET',
+    credentials: 'omit',
+    redirect: 'follow',
+    signal: controller.signal
+  })
+    .then(res => {
+      clearTimeout(timeoutId);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    })
+    .catch(() => {
+      clearTimeout(timeoutId);
+      return jsonpRequest(params);
+    });
+}
+
 function jsonpRequest(params) {
   return new Promise((resolve, reject) => {
     const cbName = `__ktCb_${Date.now()}_${++jsonpSeq}`;
@@ -314,17 +339,39 @@ function applyServerPayload(data) {
   appState.knownPedidoIds = currentIds;
   appState.hasLoadedOnce = true;
 
-  renderCurrentPage();
+  // Só volta a renderizar o DOM quando os dados realmente mudaram (evita interromper cliques no polling de 5s)
+  const signature = JSON.stringify({
+    pedidos: appState.pedidos,
+    ativo: appState.ativo,
+    inscricoesAbertas: appState.inscricoesAbertas,
+    historico: appState.historico
+  });
+  if (signature !== appState.lastRenderSignature) {
+    appState.lastRenderSignature = signature;
+    renderCurrentPage();
+  } else {
+    updateLiveTimers();
+  }
+}
+
+function formatHoraPedido(timestamp, rawHora) {
+  if (timestamp && Number.isFinite(timestamp) && timestamp > 0) {
+    return new Date(timestamp).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  }
+  const s = String(rawHora || '');
+  const match = s.match(/\b(\d{2}:\d{2})(?::\d{2})?\b/);
+  return match ? match[1] : s;
 }
 
 function normalizePedido(p) {
+  const ts = Number(p.timestamp) || 0;
   return {
     id: String(p.id),
     nome: String(p.nome || '').trim(),
     tipo: p.tipo === 'replica' ? 'replica' : 'intervencao',
     referencia: String(p.referencia || '').trim(),
-    timestamp: Number(p.timestamp) || 0,
-    hora: String(p.hora || '')
+    timestamp: ts,
+    hora: formatHoraPedido(ts, p.hora)
   };
 }
 
@@ -334,7 +381,7 @@ async function fetchState(showSyncing = false) {
   if (showSyncing) setLiveStatus('syncing', 'A atualizar…');
 
   try {
-    const data = await jsonpRequest({ action: 'getPedidos' });
+    const data = await apiRequest({ action: 'getPedidos' });
     applyServerPayload(data);
     setLiveStatus('ok', 'Em direto');
   } catch (err) {
@@ -348,7 +395,7 @@ async function fetchState(showSyncing = false) {
 async function sendAction(params, { successMsg } = {}) {
   setLiveStatus('syncing', 'A guardar…');
   try {
-    const data = await jsonpRequest(params);
+    const data = await apiRequest(params);
     if (data && data.status && String(data.status).startsWith('Erro')) {
       throw new Error(data.status.replace(/^Erro:\s*/i, ''));
     }
@@ -733,7 +780,7 @@ function initModeratorPage() {
     loginBtn.textContent = 'A verificar…';
 
     try {
-      const res = await jsonpRequest({ action: 'verifyAuth', senha });
+      const res = await apiRequest({ action: 'verifyAuth', senha });
       // Se o Apps Script já estiver atualizado, devolve { ok: true/false }
       const authorized = (typeof res?.ok === 'boolean')
         ? res.ok

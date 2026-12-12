@@ -64,6 +64,10 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -300,7 +304,7 @@ body {
 
 .btn-amber {
   background: var(--kt-amber);
-  color: #ffffff;
+  color: light-dark(#ffffff, #0f172a);
 }
 .btn-amber:hover:not(:disabled) {
   filter: brightness(0.92);

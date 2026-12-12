@@ -1153,3 +1153,477 @@ dialog p {
 .app-footer a:hover {
   text-decoration: underline;
 }
+
+/* ==========================================================================
+   Página de Projeção (projecao.html) — Layout 70/30 de Auditório
+   ========================================================================== */
+
+body.page-projection {
+  padding-bottom: 0;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  background: light-dark(#f1f5f9, #070b14);
+}
+
+body.page-projection.controls-hidden {
+  cursor: none;
+}
+
+/* Barra de controlos flutuante auto-ocultável */
+.proj-controls {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-full);
+  background: light-dark(rgba(255, 255, 255, 0.92), rgba(15, 23, 42, 0.86));
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-md);
+  transition: opacity 280ms ease, transform 280ms ease;
+}
+
+body.page-projection.controls-hidden .proj-controls {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+}
+
+.proj-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.38rem 0.7rem;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition), border-color var(--transition);
+}
+
+.proj-ctrl-btn:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+}
+
+.proj-ctrl-btn[aria-pressed="true"] {
+  background: var(--kt-blue-soft);
+  color: var(--kt-blue);
+  border-color: color-mix(in srgb, var(--kt-blue) 40%, transparent);
+}
+
+.proj-ctrl-btn .icon-sun { display: none; }
+.proj-ctrl-btn .icon-moon { display: inline-flex; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .proj-ctrl-btn .icon-sun { display: inline-flex; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .proj-ctrl-btn .icon-moon { display: none; }
+
+/* Grid 70% Palco / 30% Lateral */
+.proj-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 30vw, 430px);
+  min-height: 100dvh;
+}
+
+@media (max-width: 920px) {
+  .proj-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Palco Principal (70%) */
+.proj-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(1.5rem, 4vw, 3.5rem);
+  background: radial-gradient(circle at 20% 15%, light-dark(rgba(4, 119, 191, 0.08), rgba(56, 163, 232, 0.14)), transparent 60%);
+  transition: background-color 350ms ease, box-shadow 350ms ease;
+}
+
+.proj-stage.is-warning {
+  background: radial-gradient(circle at 50% 50%, light-dark(rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.18)), transparent 70%);
+}
+
+.proj-stage.is-urgent {
+  background: radial-gradient(circle at 50% 50%, light-dark(rgba(220, 38, 38, 0.16), rgba(239, 68, 68, 0.24)), transparent 72%);
+  box-shadow: inset 0 0 0 6px var(--kt-red);
+  animation: proj-stage-pulse 1s ease-in-out infinite;
+}
+
+.proj-stage.is-overtime {
+  background: radial-gradient(circle at 50% 50%, light-dark(rgba(220, 38, 38, 0.22), rgba(220, 38, 38, 0.3)), transparent 75%);
+  box-shadow: inset 0 0 0 8px var(--kt-red);
+  animation: proj-stage-overtime 1.8s ease-in-out infinite;
+}
+
+/* Estado Ativo */
+.proj-active-view {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(1.25rem, 3vh, 2.5rem);
+  height: 100%;
+  max-height: 820px;
+  margin: auto 0;
+}
+
+.proj-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.proj-logo-sm .logo-imagem {
+  height: 36px;
+}
+
+.proj-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.proj-badge-lg {
+  font-size: clamp(0.9rem, 1.3vw, 1.15rem);
+  padding: 0.45rem 1rem;
+}
+
+.proj-speaker-block {
+  text-align: center;
+}
+
+.proj-speaker-name {
+  margin: 0;
+  font-size: clamp(2.2rem, 5vw, 4.4rem);
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.proj-speaker-ref {
+  margin: 0.6rem 0 0;
+  font-size: clamp(1.05rem, 2vw, 1.6rem);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.proj-speaker-ref strong {
+  color: var(--text-primary);
+}
+
+.proj-timer-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.proj-timer-display {
+  font-size: clamp(5.2rem, 15vw, 12.5rem);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  color: var(--kt-blue);
+  transition: color 250ms ease;
+}
+
+.proj-stage.is-warning .proj-timer-display {
+  color: var(--kt-amber);
+}
+
+.proj-stage.is-urgent .proj-timer-display {
+  color: var(--kt-red);
+  animation: proj-timer-pulse 1s ease-in-out infinite;
+}
+
+.proj-stage.is-overtime .proj-timer-display {
+  color: var(--kt-red);
+}
+
+.proj-alert-label {
+  min-height: 1.6em;
+  font-size: clamp(0.95rem, 1.6vw, 1.35rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--kt-red);
+}
+
+.proj-stage.is-warning .proj-alert-label {
+  color: var(--kt-amber);
+}
+
+.proj-progress-track {
+  width: 100%;
+  max-width: 780px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  overflow: hidden;
+}
+
+.proj-progress-bar {
+  height: 100%;
+  background: var(--kt-blue);
+  border-radius: var(--radius-full);
+  transition: width 250ms linear, background-color 250ms ease;
+}
+
+.proj-stage.is-warning .proj-progress-bar {
+  background: var(--kt-amber-border);
+}
+
+.proj-stage.is-urgent .proj-progress-bar,
+.proj-stage.is-overtime .proj-progress-bar {
+  background: var(--kt-red);
+}
+
+/* Animações de Pulso (10s e Tempo Esgotado) */
+@keyframes proj-timer-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
+}
+
+@keyframes proj-stage-pulse {
+  0%, 100% { box-shadow: inset 0 0 0 5px color-mix(in srgb, var(--kt-red) 75%, transparent); }
+  50% { box-shadow: inset 0 0 0 12px var(--kt-red), inset 0 0 60px color-mix(in srgb, var(--kt-red) 35%, transparent); }
+}
+
+@keyframes proj-stage-overtime {
+  0%, 100% { box-shadow: inset 0 0 0 6px color-mix(in srgb, var(--kt-red) 70%, transparent); }
+  50% { box-shadow: inset 0 0 0 10px var(--kt-red), inset 0 0 40px color-mix(in srgb, var(--kt-red) 28%, transparent); }
+}
+
+/* Estado Espera (Palco Livre) */
+.proj-idle-view {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1.25rem;
+}
+
+.proj-logo-hero {
+  padding: 0.75rem 1.4rem;
+  border-radius: var(--radius-md);
+}
+
+.proj-logo-hero .logo-imagem {
+  height: clamp(54px, 7vw, 84px);
+}
+
+.proj-tagline {
+  margin: 0;
+  font-size: clamp(1rem, 1.8vw, 1.4rem);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.proj-idle-qr-card {
+  display: flex;
+  align-items: center;
+  gap: 1.75rem;
+  padding: 1.5rem 2rem;
+  margin-top: 0.75rem;
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-md);
+  text-align: left;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.proj-qr-svg {
+  background: #ffffff;
+  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  line-height: 0;
+}
+
+.proj-qr-svg svg {
+  width: clamp(150px, 18vw, 210px);
+  height: clamp(150px, 18vw, 210px);
+  display: block;
+}
+
+.proj-idle-qr-copy h2 {
+  margin: 0 0 0.45rem;
+  font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.proj-url-text {
+  margin: 0 0 0.9rem;
+  font-size: 0.92rem;
+  color: var(--kt-blue);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.proj-inscricoes-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: var(--radius-full);
+  background: var(--kt-green-bg);
+  color: var(--kt-green);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.proj-inscricoes-pill.is-closed {
+  background: var(--kt-amber-bg);
+  color: var(--kt-amber);
+}
+
+/* Painel Lateral (30%) */
+.proj-sidebar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  padding-top: 4.5rem;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.proj-sidebar-queues {
+  display: flex;
+  flex-direction: column;
+  gap: 1.4rem;
+}
+
+.proj-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.proj-queue-header h2 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--text-primary);
+}
+
+.proj-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.proj-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.proj-queue-item.is-first {
+  border-color: color-mix(in srgb, var(--kt-blue) 50%, transparent);
+  background: var(--kt-blue-soft);
+}
+
+.proj-queue-item.is-first-replica {
+  border-color: color-mix(in srgb, var(--kt-amber-border) 55%, transparent);
+  background: var(--kt-amber-bg);
+}
+
+.proj-queue-ref {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.proj-queue-empty {
+  margin: 0;
+  padding: 0.75rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.proj-queue-more {
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-top: 0.25rem;
+}
+
+/* QR Compacto na Lateral */
+.proj-side-qr-card {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.85rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.proj-qr-svg-sm {
+  background: #ffffff;
+  padding: 0.4rem;
+  border-radius: var(--radius-sm);
+  line-height: 0;
+  flex-shrink: 0;
+}
+
+.proj-qr-svg-sm svg {
+  width: 78px;
+  height: 78px;
+  display: block;
+}
+
+.proj-side-qr-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.proj-side-qr-text strong {
+  font-size: 0.94rem;
+  color: var(--text-primary);
+}
+
+.proj-side-qr-text span {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}

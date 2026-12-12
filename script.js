@@ -19,7 +19,9 @@ const appState = {
   hasLoadedOnce: false,
   knownPedidoIds: new Set(),
   overtimeBeepedForId: null,
+  projUrgentBeepedForId: null,
   soundEnabled: true,
+  projSoundEnabled: false,
   lastRenderSignature: '',
   pollTimer: null,
   tickTimer: null
@@ -428,12 +430,12 @@ async function sendAction(params, { successMsg } = {}) {
   }
 }
 
-function startPollingAndTicks() {
+function startPollingAndTicks(pollMs = POLL_INTERVAL_MS, tickMs = 1000) {
   if (!appState.pollTimer) {
-    appState.pollTimer = setInterval(() => fetchState(false), POLL_INTERVAL_MS);
+    appState.pollTimer = setInterval(() => fetchState(false), pollMs);
   }
   if (!appState.tickTimer) {
-    appState.tickTimer = setInterval(updateLiveTimers, 1000);
+    appState.tickTimer = setInterval(updateLiveTimers, tickMs);
   }
 }
 
@@ -445,6 +447,10 @@ function isModeratorPage() {
   return Boolean(document.getElementById('moderador-interface'));
 }
 
+function isProjectionPage() {
+  return Boolean(document.getElementById('projecao-interface'));
+}
+
 function isModeratorLoggedIn() {
   return sessionStorage.getItem('kt_mod_auth') === 'true';
 }
@@ -454,7 +460,9 @@ function getModeratorPassword() {
 }
 
 function renderCurrentPage() {
-  if (isModeratorPage()) {
+  if (isProjectionPage()) {
+    renderProjectionView();
+  } else if (isModeratorPage()) {
     if (isModeratorLoggedIn()) renderModeratorDashboard();
   } else {
     renderParticipantView();
@@ -1334,6 +1342,226 @@ function updateLiveTimers() {
     playTone('overtime');
     showToast(`Tempo esgotado para ${appState.ativo.nome}.`, 'warning');
   }
+
+  // Ecrã de Projeção (30s aviso -> 10s pulso -> tempo esgotado negativo)
+  if (isProjectionPage()) {
+    const projStage = document.getElementById('projection-stage');
+    const projTimer = document.getElementById('proj-timer-display');
+    const projBar = document.getElementById('proj-timer-bar');
+    const projAlert = document.getElementById('proj-alert-label');
+    if (projStage && projTimer && projBar && projAlert) {
+      const isUrgent = !isOvertime && rem <= 10;
+      const isProjWarn = !isOvertime && !isUrgent && rem <= 30;
+
+      projTimer.textContent = formatMMSS(rem);
+      projBar.style.width = `${pct}%`;
+
+      projStage.classList.toggle('is-warning', isProjWarn);
+      projStage.classList.toggle('is-urgent', isUrgent);
+      projStage.classList.toggle('is-overtime', isOvertime);
+
+      if (isOvertime) {
+        projAlert.textContent = 'Tempo esgotado';
+        if (appState.projSoundEnabled && appState.overtimeBeepedForId !== appState.ativo.id) {
+          appState.overtimeBeepedForId = appState.ativo.id;
+          const prev = appState.soundEnabled;
+          appState.soundEnabled = true;
+          playTone('overtime');
+          appState.soundEnabled = prev;
+        }
+      } else if (isUrgent) {
+        projAlert.textContent = 'Últimos 10 segundos';
+        if (appState.projSoundEnabled && appState.projUrgentBeepedForId !== appState.ativo.id) {
+          appState.projUrgentBeepedForId = appState.ativo.id;
+          const prev = appState.soundEnabled;
+          appState.soundEnabled = true;
+          playTone('new');
+          appState.soundEnabled = prev;
+        }
+      } else if (isProjWarn) {
+        projAlert.textContent = 'Menos de 30 segundos';
+      } else {
+        projAlert.textContent = '';
+      }
+    }
+  }
+}
+
+// ============================================================================
+// ECRÃ DE PROJEÇÃO (projecao.html)
+// ============================================================================
+
+function initProjectionPage() {
+  // 1. Tema independente (padrão escuro para auditório)
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  document.getElementById('proj-theme-btn')?.addEventListener('click', () => {
+    const next = meta.content === 'light' ? 'dark' : 'light';
+    meta.content = next;
+    try { localStorage.setItem('kt_proj_scheme', next); } catch (_) {}
+  });
+
+  // 2. Som opcional (desligado por defeito na projeção)
+  const soundBtn = document.getElementById('proj-sound-btn');
+  const syncProjSound = () => {
+    if (!soundBtn) return;
+    soundBtn.setAttribute('aria-pressed', String(appState.projSoundEnabled));
+    soundBtn.innerHTML = `${appState.projSoundEnabled ? ICONS.bell : ICONS.bellOff}<span>${appState.projSoundEnabled ? 'Som: On' : 'Som'}</span>`;
+  };
+  soundBtn?.addEventListener('click', () => {
+    appState.projSoundEnabled = !appState.projSoundEnabled;
+    syncProjSound();
+    if (appState.projSoundEnabled) {
+      const prev = appState.soundEnabled;
+      appState.soundEnabled = true;
+      playTone('new');
+      appState.soundEnabled = prev;
+    }
+  });
+  syncProjSound();
+
+  // 3. Ecrã Cheio (botão + tecla F)
+  const fsBtn = document.getElementById('proj-fullscreen-btn');
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+  fsBtn?.addEventListener('click', toggleFullscreen);
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      toggleFullscreen();
+    }
+  });
+
+  // 4. Auto-ocultação dos controlos após 3s com o rato parado
+  const controlsEl = document.getElementById('proj-controls');
+  let hideTimer = null;
+  let hoveringControls = false;
+  controlsEl?.addEventListener('mouseenter', () => { hoveringControls = true; });
+  controlsEl?.addEventListener('mouseleave', () => { hoveringControls = false; scheduleHide(); });
+
+  const scheduleHide = () => {
+    clearTimeout(hideTimer);
+    document.body.classList.remove('controls-hidden');
+    hideTimer = setTimeout(() => {
+      if (!hoveringControls) document.body.classList.add('controls-hidden');
+    }, 3000);
+  };
+  ['pointermove', 'keydown', 'touchstart'].forEach(evt => {
+    document.addEventListener(evt, scheduleHide, { passive: true });
+  });
+  scheduleHide();
+
+  // 5. Screen Wake Lock (evita que o ecrã adormeça durante o debate)
+  const requestWakeLock = () => {
+    if ('wakeLock' in navigator) {
+      navigator.wakeLock.request('screen').catch(() => {});
+    }
+  };
+  requestWakeLock();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+
+  // 6. Gerar QR Codes (Espera + Lateral) uma única vez
+  const shareUrl = getParticipantShareUrl();
+  const displayUrl = shareUrl.replace(/^https?:\/\//, '').replace(/\/index\.html$/, '');
+  const urlEl = document.getElementById('proj-idle-url');
+  if (urlEl) urlEl.textContent = displayUrl;
+
+  loadQrLibrary().then(qrFactory => {
+    const qr = qrFactory(0, 'M');
+    qr.addData(shareUrl);
+    qr.make();
+    const svg = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+    const idleBox = document.getElementById('proj-idle-qr');
+    const sideBox = document.getElementById('proj-side-qr');
+    if (idleBox) idleBox.innerHTML = svg;
+    if (sideBox) sideBox.innerHTML = svg;
+  }).catch(() => {});
+
+  // 7. Polling rápido (3s) e tick de alta precisão (250ms)
+  fetchState(true);
+  startPollingAndTicks(3000, 250);
+}
+
+function renderProjectionView() {
+  const stage = document.getElementById('projection-stage');
+  const activeView = document.getElementById('proj-active-view');
+  const idleView = document.getElementById('proj-idle-view');
+  const sideQrCard = document.getElementById('proj-side-qr-card');
+
+  if (appState.ativo) {
+    const a = appState.ativo;
+    activeView.hidden = false;
+    idleView.hidden = true;
+    if (sideQrCard) sideQrCard.hidden = false;
+
+    const typeBadge = document.getElementById('proj-type-badge');
+    const isRep = a.tipo === 'replica';
+    typeBadge.className = `badge ${isRep ? 'badge-replica' : 'badge-intervencao'} proj-badge-lg`;
+    typeBadge.innerHTML = `${isRep ? ICONS.reply : ICONS.mic} ${isRep ? 'Réplica' : 'Intervenção'}`;
+
+    const pausedBadge = document.getElementById('proj-paused-badge');
+    if (pausedBadge) pausedBadge.hidden = !a.pausado;
+
+    document.getElementById('proj-speaker-name').textContent = a.nome;
+    const refEl = document.getElementById('proj-speaker-ref');
+    if (a.referencia) {
+      refEl.hidden = false;
+      refEl.innerHTML = `Em resposta a <strong>${escapeHtml(a.referencia)}</strong>`;
+    } else {
+      refEl.hidden = true;
+      refEl.textContent = '';
+    }
+  } else {
+    stage.classList.remove('is-warning', 'is-urgent', 'is-overtime');
+    activeView.hidden = true;
+    idleView.hidden = false;
+    if (sideQrCard) sideQrCard.hidden = true;
+
+    const pill = document.getElementById('proj-inscricoes-pill');
+    if (pill) {
+      pill.classList.toggle('is-closed', !appState.inscricoesAbertas);
+      pill.innerHTML = appState.inscricoesAbertas
+        ? `${ICONS.dotOpen}<span>Inscrições abertas</span>`
+        : `${ICONS.pause}<span>Inscrições temporariamente encerradas</span>`;
+    }
+  }
+
+  // Renderizar filas laterais (até 5 por secção para manter ecrã limpo)
+  const MAX_VISIBLE = 5;
+  const intervencoes = appState.pedidos.filter(p => p.tipo === 'intervencao').sort((a, b) => a.timestamp - b.timestamp);
+  const replicas = appState.pedidos.filter(p => p.tipo === 'replica').sort((a, b) => a.timestamp - b.timestamp);
+
+  const renderSideList = (listId, countId, items, isRep) => {
+    const listEl = document.getElementById(listId);
+    const countEl = document.getElementById(countId);
+    if (countEl) countEl.textContent = String(items.length);
+    if (!listEl) return;
+
+    if (items.length === 0) {
+      listEl.innerHTML = `<li class="proj-queue-empty">Sem ${isRep ? 'réplicas' : 'intervenções'} em espera</li>`;
+      return;
+    }
+
+    const visible = items.slice(0, MAX_VISIBLE);
+    const remaining = items.length - visible.length;
+    listEl.innerHTML = visible.map((p, idx) => `
+      <li class="proj-queue-item ${idx === 0 ? (isRep ? 'is-first-replica' : 'is-first') : ''}">
+        <span class="queue-rank">${idx + 1}</span>
+        <span style="min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis;">
+          ${escapeHtml(p.nome)}
+          ${p.referencia ? `<span class="proj-queue-ref">→ ${escapeHtml(p.referencia)}</span>` : ''}
+        </span>
+      </li>
+    `).join('') + (remaining > 0 ? `<li class="proj-queue-more">+${remaining} em espera</li>` : '');
+  };
+
+  renderSideList('proj-rep-list', 'proj-rep-count', replicas, true);
+  renderSideList('proj-int-list', 'proj-int-count', intervencoes, false);
 }
 
 // ============================================================================
@@ -1341,6 +1569,11 @@ function updateLiveTimers() {
 // ============================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
+  if (isProjectionPage()) {
+    initProjectionPage();
+    return;
+  }
+
   initThemeToggle();
   initDialogLightDismissFallback();
 

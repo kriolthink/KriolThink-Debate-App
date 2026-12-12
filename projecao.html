@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <script>
+    try {
+      const saved = localStorage.getItem('kt_proj_scheme');
+      if (saved === 'light' || saved === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch (_) {}
+  </script>
+  <title>Kriol Think — Ecrã de Projeção</title>
+  <link rel="icon" href="kt_logo.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=3">
+</head>
+<body class="page-projection">
+  <!-- Controlos flutuantes discretos (desaparecem automaticamente com rato parado) -->
+  <div id="proj-controls" class="proj-controls" role="toolbar" aria-label="Controlos de projeção">
+    <span id="live-indicator" class="live-pill" aria-live="polite">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span id="live-indicator-text">A ligar…</span>
+    </span>
+    <button type="button" id="proj-sound-btn" class="proj-ctrl-btn" aria-pressed="false" title="Ativar/desativar som de aviso">
+      <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+      <span>Som</span>
+    </button>
+    <button type="button" id="proj-theme-btn" class="proj-ctrl-btn" title="Alternar tema claro ou escuro">
+      <span class="icon-moon" aria-hidden="true">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </span>
+      <span class="icon-sun" aria-hidden="true">
+        <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </span>
+      <span>Tema</span>
+    </button>
+    <button type="button" id="proj-fullscreen-btn" class="proj-ctrl-btn" title="Ecrã cheio (tecla F)">
+      <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+      <span>Ecrã Cheio</span>
+    </button>
+  </div>
+
+  <main id="projecao-interface" class="proj-layout">
+    <!-- Coluna Principal (70%): Palco / Espera -->
+    <section id="projection-stage" class="proj-stage" aria-live="polite">
+      <!-- Estado Ativo: Alguém a falar -->
+      <div id="proj-active-view" class="proj-active-view" hidden>
+        <div class="proj-stage-top">
+          <span class="logo-wrap proj-logo-sm">
+            <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+          </span>
+          <div class="proj-badges-row">
+            <span id="proj-type-badge" class="badge badge-intervencao proj-badge-lg"></span>
+            <span id="proj-paused-badge" class="badge badge-neutral proj-badge-lg" hidden>Em pausa</span>
+          </div>
+        </div>
+
+        <div class="proj-speaker-block">
+          <h1 id="proj-speaker-name" class="proj-speaker-name"></h1>
+          <p id="proj-speaker-ref" class="proj-speaker-ref" hidden></p>
+        </div>
+
+        <div class="proj-timer-block">
+          <div id="proj-timer-display" class="proj-timer-display" aria-label="Tempo restante">03:00</div>
+          <div id="proj-alert-label" class="proj-alert-label" aria-live="assertive"></div>
+          <div class="proj-progress-track" aria-hidden="true">
+            <div id="proj-timer-bar" class="proj-progress-bar" style="width: 100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Estado Espera: Palco Livre -->
+      <div id="proj-idle-view" class="proj-idle-view">
+        <span class="logo-wrap proj-logo-hero">
+          <img src="kt_logo.png" alt="Kriol Think" class="logo-imagem">
+        </span>
+        <p class="proj-tagline">Dibati Livri, Konsénsia Fórti</p>
+
+        <div class="proj-idle-qr-card">
+          <div id="proj-idle-qr" class="proj-qr-svg" aria-label="QR Code para pedir a palavra"></div>
+          <div class="proj-idle-qr-copy">
+            <h2>Peça a palavra no seu telemóvel</h2>
+            <p id="proj-idle-url" class="proj-url-text"></p>
+            <div id="proj-inscricoes-pill" class="proj-inscricoes-pill">
+              <span class="status-dot-open" aria-hidden="true"></span>
+              <span>Inscrições abertas</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Coluna Lateral (30%): Próximos da Fila + QR Compacto -->
+    <aside id="projection-sidebar" class="proj-sidebar" aria-label="Filas do debate">
+      <div class="proj-sidebar-queues">
+        <div class="proj-queue-section">
+          <div class="proj-queue-header">
+            <h2>
+              <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              Próximas Réplicas
+            </h2>
+            <span id="proj-rep-count" class="badge badge-replica">0</span>
+          </div>
+          <ol id="proj-rep-list" class="proj-queue-list"></ol>
+        </div>
+
+        <div class="proj-queue-section">
+          <div class="proj-queue-header">
+            <h2>
+              <svg class="icon" width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+              Próximas Intervenções
+            </h2>
+            <span id="proj-int-count" class="badge badge-intervencao">0</span>
+          </div>
+          <ol id="proj-int-list" class="proj-queue-list"></ol>
+        </div>
+      </div>
+
+      <!-- QR Code Compacto (visível durante as falas; oculto no estado de espera) -->
+      <div id="proj-side-qr-card" class="proj-side-qr-card" hidden>
+        <div id="proj-side-qr" class="proj-qr-svg-sm" aria-label="QR Code para pedir a palavra"></div>
+        <div class="proj-side-qr-text">
+          <strong>Quer intervir?</strong>
+          <span>Leia o QR Code para entrar na fila</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="script.js?v=3"></script>
+</body>
+</html>
